@@ -1,4 +1,4 @@
-# Änderungen
+# Änderungsprotokoll
 
 Neueste Einträge oben. Der aktuelle Stand mit allen Begründungen steht in [readme.md](readme.md).
 Einträge beschreiben den Stand zum jeweiligen Datum, spätere Einträge können sie überholen.
