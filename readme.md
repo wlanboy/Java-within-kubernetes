@@ -8,6 +8,16 @@ genauso, die Istio-Annotations sind dann ohne Wirkung.
 Dieses Dokument beschreibt den aktuellen Stand und begründet jede Einstellung. Wann sich was
 geändert hat, steht in [change.md](change.md).
 
+Die Verzeichnisse haben eigene Erklärungen:
+
+| Datei | Inhalt |
+|---|---|
+| [service/service.md](service/service.md) | Spring-Boot-Service, Dockerfile Schritt für Schritt, `src/layers.xml`, Verteilung der JVM-Flags, Build |
+| [chart/chart.md](chart/chart.md) | Helm-Chart mit allen Values und Templates, Probes, Ressourcen, PDB, Helm-Befehle |
+| [manifests/manifests.md](manifests/manifests.md) | Rohmanifeste und die Skripte `deploy.sh`, `check.sh`, `last.sh`, `undeploy.sh` |
+| [chart-hpa/chart-hpa.md](chart-hpa/chart-hpa.md) | Helm-Befehle und Lasttest für das Chart mit HorizontalPodAutoscaler |
+| [tekton/readme.md](tekton/readme.md) | Image-Build im Cluster mit Tekton und BuildKit |
+
 ## Inhalt
 
 - [Ergebnis in Zahlen](#ergebnis-in-zahlen)
@@ -58,8 +68,8 @@ Es gibt drei Varianten mit denselben Einstellungen:
 
 | Verzeichnis | Inhalt |
 |---|---|
-| [manifests/](manifests/) | rohe Manifeste, 2 Replicas |
-| [chart/](chart/) | Helm-Chart, 2 Replicas |
+| [manifests/](manifests/manifests.md) | rohe Manifeste, 2 Replicas |
+| [chart/](chart/chart.md) | Helm-Chart, 2 Replicas |
 | [chart-hpa/](chart-hpa/chart-hpa.md) | Helm-Chart mit HorizontalPodAutoscaler und Scale-to-Zero |
 
 Änderungen an JVM-Flags, Resources oder der ConfigMap immer in allen drei nachziehen.
@@ -83,29 +93,11 @@ gecachtes `latest`.
 | `build` | `registry.access.redhat.com/ubi10/openjdk-25:${UBI_TAG}` | Maven-Build mit Spring AOT, Layer extrahieren, AOT-Cache trainieren |
 | Runtime | `registry.access.redhat.com/ubi10/openjdk-25-runtime:${UBI_TAG}` | nur JRE, keine `RUN`-Befehle |
 
-Voraussetzung in der [pom.xml](service/pom.xml):
-
-```xml
-<properties>
-    <java.version>25</java.version>
-    <start-class>com.example.helloworld.HelloworldApplication</start-class>
-</properties>
-```
-
-### Build-Stage
-
-| Maßnahme | Begründung |
-|---|---|
-| `COPY pom.xml` → `mvn dependency:go-offline` → `COPY src` → Build | Der Dependency-Layer bleibt gecacht, solange sich die `pom.xml` nicht ändert. Eine Code-Änderung lädt keine Dependencies neu. Die Reihenfolge nicht umstellen. |
-| `--mount=type=cache,target=/home/default/.m2,uid=185` | Das UBI-Build-Image läuft als User 185 mit `HOME=/home/default`. Ein Mount auf `/root/.m2` würde nie benutzt. Ohne `uid=185` gehört der Mount root und Maven kann nicht schreiben. Mit Cache dauert `go-offline` nach einer `pom.xml`-Änderung ~2 s statt ~47 s. |
-| `USER root`, `mkdir /build /app && chown 185:0 ...`, `USER 185` | `WORKDIR` legt fehlende Verzeichnisse als root an, dann kann Maven nicht hineinschreiben. |
-| `compile spring-boot:process-aot package` | Spring AOT, siehe unten. `compile` muss vor `process-aot` laufen. |
-| `-Dmaven.test.skip=true` statt `-DskipTests` | `-DskipTests` kompiliert die Tests trotzdem, und zwar jedes Mal komplett neu, weil `process-aot` in `target/classes` schreibt. |
-| `JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=${BUILD_CPUS}"` (Default 2) | BuildKit kennt kein `--cpus` pro `RUN`. So sieht die JVM nur 2 CPUs und legt entsprechend wenige GC- und JIT-Threads an. `MAVEN_OPTS` reicht nicht, weil `process-aot` eine eigene JVM forkt. |
-| javac-Optionen | Bringen nichts für die Laufzeit, javac optimiert praktisch nicht. Die Liste der geprüften Optionen steht als Kommentar im Dockerfile. |
-
-`docker build --no-cache` verwirft auch die Cache-Mounts, Maven lädt dann alles neu. Für normale
-Rebuilds und Messungen ohne `--no-cache` bauen.
+Die Voraussetzung in der [pom.xml](service/pom.xml) sind `<java.version>25</java.version>` und
+`<start-class>com.example.helloworld.HelloworldApplication</start-class>`. Jeden Schritt des
+Dockerfiles, die Build-Argumente, die Layer aus `src/layers.xml` und die Runtime-Stage erklärt
+[service/service.md](service/service.md). Hier stehen nur Spring AOT und der JDK-AOT-Cache, weil
+die JVM-Flags weiter unten auf beide verweisen.
 
 ### Spring AOT
 
@@ -116,33 +108,6 @@ Rebuilds und Messungen ohne `--no-cache` bauen.
 Der Haken: `process-aot` wertet die Bedingungen schon beim Build aus. Alles, was Beans an- oder
 abschaltet, muss deshalb in der eingebauten `application.properties` stehen. Siehe
 [Build-Zeit-Properties](#build-zeit-properties-applicationproperties).
-
-### Thin-JAR und Layer
-
-```dockerfile
-java -Djarmode=tools -jar app.jar extract --layers --application-filename app.jar --destination extracted
-```
-
-Ohne `--launcher` entsteht `application/app.jar` mit einem `Class-Path`-Manifest auf
-`lib/*.jar`. Gestartet wird mit `java -jar /app/app.jar`. Das ist die Voraussetzung für den
-AOT-Cache: Mit `--launcher` lädt der `JarLauncher` die Klassen über einen eigenen Classloader,
-und diese Klassen landen nie im Cache.
-
-Die Layer definiert [service/src/layers.xml](service/src/layers.xml) (in der `pom.xml`
-aktiviert). Das Dockerfile kopiert sie einzeln, seltenste Änderung zuerst. Bei einer
-Code-Änderung baut und überträgt Docker nur den letzten Layer.
-
-| Layer | Inhalt |
-|---|---|
-| `dependencies` | Release-Libraries (Spring, Tomcat, Jackson ...) |
-| `observability-dependencies` | Micrometer, Prometheus, HdrHistogram, LatencyUtils |
-| `spring-boot-loader` | bleibt ohne `--launcher` leer, der `COPY` bleibt trotzdem stehen |
-| `snapshot-dependencies` | `*-SNAPSHOT`-Libraries |
-| `application-resources` | `application*.properties`, `static/`, `templates/` |
-| `application` | `app.jar` mit App-Code und AOT-generierten Klassen |
-
-Einen neuen Layer in `layers.xml`, in der Trainings-Schleife und bei den `COPY`-Befehlen
-gleichzeitig eintragen.
 
 ### JDK-AOT-Cache
 
@@ -177,10 +142,10 @@ Der Cache ist ca. 56 MiB groß, das Image wächst entsprechend.
 
 Damit die JVM den Cache benutzt, müssen drei Dinge passen:
 
-- **Classpath:** Pfade, Größen und mtimes der JARs müssen im Training und zur Laufzeit gleich sein.
-- **JVM-Build:** Build- und Runtime-Image brauchen exakt denselben JVM-Build (z. B. beide 25.0.5+8).
+- **Classpath.** Pfade, Größen und mtimes der JARs müssen im Training und zur Laufzeit gleich sein.
+- **JVM-Build.** Build- und Runtime-Image brauchen exakt denselben JVM-Build (z. B. beide 25.0.5+8).
   Nach Base-Image-Updates beide `:latest`-Tags neu ziehen.
-- **Flags:** GC (`-XX:+UseSerialGC`) und `-XX:+UseCompactObjectHeaders` müssen im Training, im
+- **Flags.** GC (`-XX:+UseSerialGC`) und `-XX:+UseCompactObjectHeaders` müssen im Training, im
   ENTRYPOINT und in `JAVA_TOOL_OPTIONS` gleich sein.
 
 Passt etwas nicht, startet die App trotzdem, nur ohne Zeitgewinn. Im Log steht dann z. B.:
@@ -215,32 +180,16 @@ Zwei Einschränkungen:
 
 - Mit `TieredStopAtLevel=1` (nur C1) nützen die JIT-Profile im Cache wenig. Der Gewinn kommt
   dann aus Klassenladen und Linking.
-- Nicht mit ZGC unter JDK 25: Der Cache archiviert dann keine Heap-Objekte (erst ab JDK 26,
+- Nicht mit ZGC unter JDK 25. Der Cache archiviert dann keine Heap-Objekte (erst ab JDK 26,
   JEP 516), es fehlen Lambdas, Proxies und der Modul-Graph.
 
-### Runtime-Stage
+### Runtime-Stage und Verteilung der Flags
 
-| Maßnahme | Begründung |
-|---|---|
-| `USER 185`, `COPY --chown=185:185` | UBI-Standarduser, kein root. In Kubernetes passend `runAsUser: 185`, `fsGroup: 185`. Der Prozess läuft mit GID 0 (`uid=185 gid=0 groups=0,185`). |
-| keine `RUN`-Befehle | Das Image enthält nur, was die Build-Stage liefert. |
-| `EXPOSE 8080 8081` | App und Actuator (`management.server.port`). |
-| ENTRYPOINT in Exec-Form, kein Startskript | `java` ist PID 1 und bekommt SIGTERM direkt. Das braucht Graceful Shutdown. |
-| OCI-Labels | `version` synchron zur `pom.xml` halten. |
-
-**Welche Flags wohin.** Der ENTRYPOINT enthält nur die Flags, die zum Image gehören: Cache-Pfad,
-`spring.aot.enabled`, GC- und Header-Flags passend zum Training sowie `ExitOnOutOfMemoryError`.
-Damit nutzt auch ein nacktes `docker run` den Cache. Heap, Metaspace, CPU-Anzahl usw. kommen aus
-`JAVA_TOOL_OPTIONS` (Helm-Value `javaOpts`), weil sie zu den Resources des Pods passen müssen.
-Das Image setzt dieselben Werte per `ENV JAVA_TOOL_OPTIONS` als Default für ein nacktes `docker run`.
-Helm, Manifeste und Compose ersetzen die Variable komplett.
-
-Die GC- und Header-Flags stehen zusätzlich auch in `JAVA_TOOL_OPTIONS`, damit `check.py`,
-`check.sh` und jeder Leser des Deployments sie sehen. Die JVM wertet `JAVA_TOOL_OPTIONS` vor der
-Kommandozeile aus, bei gleichen Flags gewinnt also der ENTRYPOINT. Wer auf einen anderen GC
-wechseln will, muss das Dockerfile ändern (Training und ENTRYPOINT). Steht in `javaOpts`
-`-XX:+UseG1GC` und im ENTRYPOINT `-XX:+UseSerialGC`, startet die JVM nicht
-(`Multiple garbage collectors selected`).
+Die Runtime-Stage läuft als UID 185 ohne `RUN`-Befehle und startet `java` per `ENTRYPOINT` in
+Exec-Form als PID 1. Der `ENTRYPOINT` enthält nur die Flags, die zum Image und zum Trainingslauf
+gehören. Heap, Metaspace und CPU-Zahl kommen aus `JAVA_TOOL_OPTIONS`. Details stehen in
+[service.md](service/service.md#runtime-stage), die Verteilung der Flags auf `ENTRYPOINT`,
+Image-ENV und `javaOpts` unter [JVM-Einstellungen](service/service.md#jvm-einstellungen).
 
 ---
 
@@ -355,7 +304,7 @@ Ohne explizite Angabe wählt die JVM G1, wenn sie mindestens 2 CPUs und 1792 MB 
 sonst Serial. Das hängt vom Container ab, deshalb den GC immer explizit setzen. Beim AOT-Cache
 ist das ohnehin Pflicht.
 
-**Entscheidung für dieses Repo.** 1 CPU und 128 MB Heap: Serial GC. Parallele oder nebenläufige
+**Entscheidung für dieses Repo.** Bei 1 CPU und 128 MB Heap fällt die Wahl auf Serial GC. Parallele oder nebenläufige
 Collectors legen mehrere Threads an, die sich unter der CFS-Quota gegenseitig drosseln. Im
 MirrorService-Projekt lag der RSS mit G1 bei ~210 MiB, mit ZGC am OOM-Limit von 256 MiB.
 
@@ -426,7 +375,7 @@ kubectl exec -n <namespace> $POD -c hello-world -- cat /sys/fs/cgroup/memory.cur
 
 Die JDK-Version des Debug-Images muss zur JVM passen (25).
 
-NMT „committed“ ist nicht der reale Verbrauch: Linux belegt Speicherseiten erst beim ersten
+NMT „committed“ ist nicht der reale Verbrauch, denn Linux belegt Speicherseiten erst beim ersten
 Schreiben. Für Requests und Limits zählt `memory.peak`. Bei der ersten Messung mit
 `InitialRAMPercentage=70` zeigte NMT 440 MB committed, real belegt waren ~200 MiB.
 
@@ -444,7 +393,7 @@ effektive JVM-Flags und Startzeit eines laufenden Pods aus.
 - `preStop` wartet 5 s, bevor Kubernetes SIGTERM schickt. In der Zeit entfernt Istio den Pod
   aus dem Envoy-Routing, und es kommen keine neuen Requests mehr an. Das vermeidet vereinzelte
   503 bei Rolling Updates. Umgesetzt als native Sleep-Action (`lifecycle.preStop.sleep.seconds`,
-  GA seit Kubernetes 1.34): Der Kubelet wartet selbst, im Container läuft kein Prozess, und das
+  GA seit Kubernetes 1.34). Der Kubelet wartet selbst, im Container läuft kein Prozess, und das
   Image braucht keine Shell.
 - `sidecar.istio.io/nativeSidecar: "true"`: Istio injiziert `istio-proxy` als initContainer mit
   `restartPolicy: Always`. Kubernetes startet ihn vor dem App-Container und beendet ihn erst
