@@ -131,29 +131,42 @@ REQUESTS=10000 CONCURRENCY=100 ./manifests/last.sh
 |---|---|---|
 | `NAMESPACE` | `demo` | Namespace des Service |
 | `SERVICE` | `hello-world` | Name des Service |
-| `LOCAL_PORT` | `8080` | lokaler Port für den Port-Forward |
+| `DEPLOYMENT` | `hello-world` | Name des Deployments für den Actuator-Forward |
+| `LOCAL_PORT` | `8080` | lokaler Port für den App-Forward |
+| `MGMT_LOCAL_PORT` | `8081` | lokaler Port für den Actuator-Forward |
+| `MGMT_PORT` | `8081` | Actuator-Port im Container |
 | `REQUESTS` | `2000` | Requests pro Lauf |
 | `CONCURRENCY` | `50` | parallele Verbindungen |
 | `IDEMPOTENCY_KEY` | `load-test` | Wert für `/cpu?key=...` |
 
-Das Skript prüft zuerst mit `curl`, ob unter `http://localhost:${LOCAL_PORT}` schon etwas antwortet.
-Wenn nicht, startet es `kubectl port-forward svc/hello-world 8080:80` im Hintergrund, wartet bis zu
-zehn Sekunden auf eine Antwort und beendet den Port-Forward am Ende per `trap`. Läuft schon ein
-eigener Port-Forward, nutzt das Skript diesen.
+Der Service leitet nur auf den App-Port 8080 weiter, Actuator lauscht auf 8081. Das Skript braucht
+deshalb zwei Port-Forwards:
+
+| Forward | Ziel | Prüf-URL |
+|---|---|---|
+| App | `svc/hello-world`, `8080:80` | `http://localhost:8080/hello` |
+| Actuator | `deploy/hello-world`, `8081:8081` | `http://localhost:8081/actuator/health` |
+
+Für jeden Forward prüft das Skript zuerst mit `curl`, ob unter der Prüf-URL schon etwas antwortet.
+Läuft dort bereits ein eigener Port-Forward, nutzt das Skript diesen. Sonst startet es
+`kubectl port-forward` im Hintergrund, wartet bis zu zehn Sekunden auf eine Antwort und beendet alle
+selbst gestarteten Forwards am Ende per `trap`. `curl -s` ohne `-f` wertet jede HTTP-Antwort als
+erreichbar, auch einen 404.
+
+`kubectl port-forward deploy/...` verbindet sich mit genau einem Pod. Die Actuator-Läufe messen also einen
+einzelnen Pod, nicht die Verteilung über den Service.
 
 Danach schickt das Lastwerkzeug `hey` vier Läufe mit je `REQUESTS`
 Requests und `CONCURRENCY` parallelen Verbindungen:
 
-| Lauf | Pfad |
+| Lauf | URL |
 |---|---|
-| Dienst | `/hello` |
-| Dienst (Idempotenz) | `/cpu?key=${IDEMPOTENCY_KEY}` |
-| Actuator Health | `/actuator/health` |
-| Prometheus Metrics | `/actuator/prometheus` |
+| Dienst | `http://localhost:8080/hello` |
+| Dienst (Idempotenz) | `http://localhost:8080/cpu?key=${IDEMPOTENCY_KEY}` |
+| Actuator Health | `http://localhost:8081/actuator/health` |
+| Prometheus Metrics | `http://localhost:8081/actuator/prometheus` |
 
-`hey` muss lokal installiert sein. Der Service leitet nur auf den App-Port 8080 weiter, Actuator
-lauscht auf 8081. Die beiden Actuator-Läufe und die Erreichbarkeitsprüfung gehen deshalb an den
-App-Port. `curl -s` ohne `-f` wertet dabei jede HTTP-Antwort als erreichbar, auch einen 404.
+`hey` muss lokal installiert sein.
 
 ### check.sh
 
