@@ -31,8 +31,7 @@ Die ConfigMap hat einen Schlüssel `application.properties`. Das Deployment moun
 `/config/`, und `SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/config/` lässt Spring die Datei
 zusätzlich zur eingebauten `application.properties` laden.
 
-Die Datei setzt Graceful Shutdown (`server.shutdown=graceful`,
-`spring.lifecycle.timeout-per-shutdown-phase=30s`), HTTP/2, die Tomcat-Grenzen
+Die Datei setzt HTTP/2, die Tomcat-Grenzen
 `max-connections=512`, `accept-count=100` und `processor-cache=200`, die Timeouts
 `connection-timeout=5s`, `keep-alive-timeout=15s` und `max-keep-alive-requests=50`,
 `forward-headers-strategy=framework`, schaltet die Tomcat-MBeans ab und konfiguriert Actuator für
@@ -40,8 +39,10 @@ Probes und Prometheus. `server.tomcat.threads.*` fehlt absichtlich, weil die Req
 Threads laufen. Jede Property ist in der readme unter
 [Server-/Tomcat-Konfiguration](../readme.md#server-tomcat-konfiguration-configmap) begründet.
 
-`management.server.port=8081` steht hier nur zur Dokumentation. Wirksam ist der Wert aus der
-eingebauten `application.properties`, weil Spring AOT ihn beim Build auswertet.
+Graceful Shutdown (`server.shutdown=graceful`, 30 s `timeout-per-shutdown-phase`) ist seit
+Spring Boot 3.4 Default und steht deshalb nicht in der Datei. `management.server.port=8081` fehlt
+ebenfalls: Spring AOT wertet den Wert beim Build aus, er steht nur in der eingebauten
+`application.properties`.
 
 Eine geänderte ConfigMap startet keine Pods neu, denn das Pod-Template bleibt gleich. Nach
 `kubectl apply` auf die ConfigMap braucht es deshalb `kubectl rollout restart -n demo deployment/hello-world`.
@@ -53,13 +54,13 @@ Das Helm-Chart löst das über die Annotation `checksum/config`.
 |---|---|
 | Replicas und Strategie | `replicas: 2`, `RollingUpdate` mit `maxUnavailable: 0` und `maxSurge: 1` |
 | Pod-Annotations | Prometheus-Scrape auf Port 8081 und `/actuator/prometheus`, Istio `nativeSidecar` und `holdApplicationUntilProxyStarts` |
-| Pod-Spec | `terminationGracePeriodSeconds: 40`, `automountServiceAccountToken: false`, `podAntiAffinity` als `preferred` mit Gewicht 100 über `kubernetes.io/hostname` |
+| Pod-Spec | `terminationGracePeriodSeconds: 45` (10 s `preStop` + 30 s Spring + 5 s Puffer), `automountServiceAccountToken: false`, `podAntiAffinity` als `preferred` mit Gewicht 100 über `kubernetes.io/hostname` |
 | Pod-Security-Context | `runAsNonRoot`, `runAsUser: 185`, `fsGroup: 185`, `seccompProfile: RuntimeDefault` |
 | Container | Name `hello-world`, Image `wlanboy/helloworld:latest` mit `imagePullPolicy: IfNotPresent`, Ports `http` (8080) und `management` (8081) |
 | Container-Security-Context | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]` |
 | Umgebung | `SPRING_CONFIG_ADDITIONAL_LOCATION`, `TZ=Europe/Berlin`, `JAVA_TOOL_OPTIONS` |
 | Probes | Startup 30 × 2 s, Readiness und Liveness alle 10 s, alle mit 5 s Timeout auf Port `management` |
-| Shutdown | `preStop` als native Sleep-Action mit 5 s |
+| Shutdown | `preStop` als native Sleep-Action mit 10 s |
 | Ressourcen | Requests `100m`, `160Mi`, `128Mi` ephemeral; Limits `1`, `320Mi`, `256Mi` ephemeral |
 | Volumes | ConfigMap read-only unter `/config`, `emptyDir` mit `sizeLimit: 64Mi` unter `/tmp` |
 

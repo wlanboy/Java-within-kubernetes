@@ -224,7 +224,7 @@ wirkungslos.
 
 | Property | Wert | Begründung |
 |---|---|---|
-| `management.server.port` | `8081` | Actuator auf eigenem Port. Kommt der Wert erst zur Laufzeit, läuft Actuator still auf `server.port` (8080). Die ConfigMap wiederholt den Wert nur zur Dokumentation. |
+| `management.server.port` | `8081` | Actuator auf eigenem Port. Kommt der Wert erst zur Laufzeit, läuft Actuator still auf `server.port` (8080). Deshalb steht er nicht in der ConfigMap. |
 | `management.endpoints.web.exposure.include` | `health,info,prometheus` | Nur die Endpunkte, die Probes und Prometheus brauchen. |
 | `spring.threads.virtual.enabled` | `true` | Jeder Request läuft auf einem eigenen Virtual Thread statt auf einem Thread aus dem Tomcat-Worker-Pool. Blockierendes I/O belegt dann keinen Plattform-Thread. Das Pinning-Problem bei `synchronized` ist seit JDK 24 behoben (JEP 491). |
 
@@ -242,8 +242,6 @@ ersetzen (anders als `spring.config.location`).
 
 | Property | Wert | Begründung |
 |---|---|---|
-| `server.shutdown` | `graceful` | Tomcat nimmt keine neuen Requests mehr an und lässt laufende zu Ende laufen. Nötig, damit Rolling Updates ohne 5xx ablaufen. Das Zeitfenster begrenzt `spring.lifecycle.timeout-per-shutdown-phase`. |
-| `spring.lifecycle.timeout-per-shutdown-phase` | `30s` | Muss **kleiner** sein als `terminationGracePeriodSeconds` (40 s inkl. 5 s `preStop`), sonst beendet Kubernetes den Prozess per SIGKILL mitten im Graceful Shutdown. |
 | `server.http2.enabled` | `true` | Erlaubt h2c (HTTP/2 ohne TLS) für Clients, die direkt auf den Pod gehen. Hinter Istio hat es keine Wirkung: Der Service-Port heißt `http`, Envoy spricht deshalb HTTP/1.1 zur App. Für HTTP/2 zwischen Envoy und App müsste der Port `http2` heißen oder `appProtocol: h2c` haben. |
 | `server.tomcat.max-connections` | `512` (Default 8192) | Mit Virtual Threads die eigentliche Grenze für gleichzeitige Requests. 8192 offene Verbindungen sind für einen 1-Core-Pod mit 320Mi hinter Istio (Envoy poolt selbst Verbindungen) viel zu viel und nur OOM-Risiko. |
 | `server.tomcat.accept-count` | `100` | Warteschlange im Kernel, wenn `max-connections` erreicht ist. Kurze Lastspitzen warten, statt abgelehnt zu werden. |
@@ -253,7 +251,6 @@ ersetzen (anders als `spring.config.location`).
 | `server.tomcat.max-keep-alive-requests` | `50` (Default 100) | Nach 50 Requests schließt Tomcat die Verbindung, der Client baut sie neu auf. So bleibt eine lang gehaltene Verbindung nicht dauerhaft an einem Pod hängen, und neue Pods bekommen nach einem Scale-up schneller Traffic. |
 | `server.forward-headers-strategy` | `framework` | Envoy terminiert TLS und proxyt. Spring wertet die `X-Forwarded-*`-Header aus, damit Client-IP, Schema und Host in Logs und generierten URLs stimmen. |
 | `server.tomcat.mbeanregistry.enabled` | `false` | Keine JMX-Registrierung der Tomcat-MBeans. Metriken laufen über Actuator/Prometheus. |
-| `management.endpoint.health.probes.enabled` u. a. | `true` | Aktiviert `/actuator/health/liveness` und `/actuator/health/readiness` für die Probes. |
 | `management.endpoint.health.show-details` | `never` (= Default) | Explizit gesetzt, damit keine internen Details (DB-Status, Disk-Space) sichtbar werden, falls der Endpoint doch erreichbar ist. |
 | `management.metrics.tags.application` | `hello-world` | Taggt alle Metriken mit dem App-Namen, damit sich mehrere Deployments in Prometheus/Grafana unterscheiden lassen. |
 
@@ -273,15 +270,21 @@ Gesetzt in `javaOpts` (Helm) bzw. `JAVA_TOOL_OPTIONS` in [manifests/deployment.y
 | `-XX:MaxMetaspaceSize=64m` | Deckelt die Klassenmetadaten. Belegt sind ~6 MB, weil die Klassen im AOT-Cache („Shared class space“) liegen. Ohne Cache wären eher 128m nötig. |
 | `-XX:ReservedCodeCacheSize=48m` | Deckelt den JIT-Code-Cache. Mit C1-only belegt ~14 MB, Default wären 240 MB reserviert. |
 | `-XX:MaxDirectMemorySize=32m` | Deckelt NIO-Direct-Buffers, damit Off-Heap-Speicher nicht unbemerkt wächst. Ohne Angabe gilt `-Xmx` als Grenze. |
-| `-XX:+UseSerialGC` | Kleinster Footprint bei kleinem Heap, siehe [GC-Guide](#garbage-collector-guide). Muss zum AOT-Cache passen. |
-| `-XX:+UseCompactObjectHeaders` | JEP 519, ab JDK 25 Produkt-Flag. Objekt-Header 8 statt 12 Byte, typisch 10–20 % weniger Heap bei vielen kleinen Objekten. Muss zum AOT-Cache passen. |
 | `-XX:ActiveProcessorCount=1` | Gleich dem CPU-Limit. Ohne Angabe leitet die JVM die CPU-Zahl je nach Version und cgroup-Setup aus der Quota oder den Node-Cores ab und legt dann zu viele GC-, JIT-, ForkJoin- und Carrier-Threads an, die unter der CFS-Quota nur gedrosselt werden. |
 | `-XX:TieredStopAtLevel=1` | Nur der C1-Compiler, kein C2. Weniger Compiler-Threads, weniger CPU und Speicher. Auf 1 CPU spart das beim Start ~0,45 s, weil keine C2-Compiler-Threads mit dem Start um den Core konkurrieren (gemessen 0,73–0,80 s statt 1,2–1,3 s). Kostet Spitzendurchsatz bei CPU-lastiger Logik. Für einen I/O-gebundenen Service mit vielen kleinen Pods die bessere Wahl. |
 | `-XX:+ExitOnOutOfMemoryError` | Bei einem OOM beendet sich die JVM sofort, statt in undefiniertem Zustand weiterzulaufen. Kubernetes startet den Container neu. |
 | `-XX:-UsePerfData` | Kein `/tmp/hsperfdata_*`. Passt zu `readOnlyRootFilesystem`, `jcmd 1` funktioniert trotzdem. |
-| `-Dspring.aot.enabled=true` | Nutzt zur Laufzeit den beim Build erzeugten AOT-Code. Ohne das Flag ignoriert Spring ihn. |
 
-Der Cache-Pfad `-XX:AOTCache=/app/app.aot` steht nur im ENTRYPOINT, weil er zum Image gehört.
+Die folgenden Flags stehen nur im ENTRYPOINT des Dockerfiles, weil sie zum Image und zum
+AOT-Cache gehören. In `JAVA_TOOL_OPTIONS` haben sie nichts zu suchen, ein anderer GC dort bricht
+den Start ab (`Multiple garbage collectors selected`):
+
+| Flag | Begründung |
+|---|---|
+| `-XX:AOTCache=/app/app.aot` | Pfad zum AOT-Cache im Image. |
+| `-XX:+UseSerialGC` | Kleinster Footprint bei kleinem Heap, siehe [GC-Guide](#garbage-collector-guide). Muss zum AOT-Cache passen. |
+| `-XX:+UseCompactObjectHeaders` | JEP 519, ab JDK 25 Produkt-Flag. Objekt-Header 8 statt 12 Byte, typisch 10–20 % weniger Heap bei vielen kleinen Objekten. Muss zum AOT-Cache passen. |
+| `-Dspring.aot.enabled=true` | Nutzt zur Laufzeit den beim Build erzeugten AOT-Code. Ohne das Flag ignoriert Spring ihn. |
 
 Für eine Messung `-XX:NativeMemoryTracking=summary` temporär ergänzen (siehe
 [Speicher messen](#speicher-messen)). Nicht mehr verwendet werden
@@ -386,11 +389,13 @@ effektive JVM-Flags und Startzeit eines laufenden Pods aus.
 
 ## Graceful Shutdown & Istio
 
-- `server.shutdown=graceful` und `spring.lifecycle.timeout-per-shutdown-phase=30s`: Tomcat
-  bearbeitet laufende Requests zu Ende, statt sie abzubrechen.
-- `terminationGracePeriodSeconds: 40` gibt der App mehr Zeit als die 30 s von Spring, damit
-  Kubernetes nicht vorher per SIGKILL beendet.
-- `preStop` wartet 5 s, bevor Kubernetes SIGTERM schickt. In der Zeit entfernt Istio den Pod
+- Graceful Shutdown ist seit Spring Boot 3.4 Default (`server.shutdown=graceful`,
+  `spring.lifecycle.timeout-per-shutdown-phase=30s`), die ConfigMap setzt dafür nichts. Tomcat
+  bearbeitet laufende Requests bis zu 30 s zu Ende, statt sie abzubrechen.
+- `terminationGracePeriodSeconds: 45` ergibt sich aus 10 s `preStop`, 30 s Spring und 5 s Puffer.
+  Das Chart rechnet den Wert aus `shutdown.preStopSeconds`, `shutdown.appSeconds` und
+  `shutdown.bufferSeconds`. Wer den Spring-Timeout ändert, zieht `shutdown.appSeconds` mit.
+- `preStop` wartet 10 s, bevor Kubernetes SIGTERM schickt. In der Zeit entfernt Istio den Pod
   aus dem Envoy-Routing, und es kommen keine neuen Requests mehr an. Das vermeidet vereinzelte
   503 bei Rolling Updates. Umgesetzt als native Sleep-Action (`lifecycle.preStop.sleep.seconds`,
   GA seit Kubernetes 1.34). Der Kubelet wartet selbst, im Container läuft kein Prozess, und das

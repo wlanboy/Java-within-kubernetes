@@ -202,18 +202,16 @@ Die JVM-Flags kommen aus drei Quellen.
 
 | Ort | Flags | Warum dort |
 |---|---|---|
-| `ENTRYPOINT` im Dockerfile | `-XX:AOTCache=/app/app.aot`, `-Dspring.aot.enabled=true`, `-XX:+UseSerialGC`, `-XX:+UseCompactObjectHeaders`, `-XX:+ExitOnOutOfMemoryError` | Diese Flags gehören zum Image und müssen zum Trainingslauf passen. Auch ein nacktes `docker run` nutzt so den Cache. |
-| `ENV JAVA_TOOL_OPTIONS` im Dockerfile | `-Xms64m -Xmx128m -Xss512k -XX:MaxMetaspaceSize=64m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:-UsePerfData -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1` | Default für ein nacktes `docker run` |
-| `javaOpts` im Chart, `JAVA_TOOL_OPTIONS` in `manifests/deployment.yaml` | dieselben Werte wie das Image-ENV plus GC-, Header- und AOT-Flags | Heap, Metaspace und CPU-Zahl müssen zu den Ressourcen des Pods passen. |
+| `ENTRYPOINT` im Dockerfile | `-XX:AOTCache=/app/app.aot`, `-Dspring.aot.enabled=true`, `-XX:+UseSerialGC`, `-XX:+UseCompactObjectHeaders` | Diese Flags gehören zum Image und müssen zum Trainingslauf passen. Auch ein nacktes `docker run` nutzt so den Cache. |
+| `ENV JAVA_TOOL_OPTIONS` im Dockerfile | `-Xms64m -Xmx128m -Xss512k -XX:MaxMetaspaceSize=64m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:-UsePerfData -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError` | Default für ein nacktes `docker run` |
+| `javaOpts` im Chart, `JAVA_TOOL_OPTIONS` in `manifests/deployment.yaml` | dieselben Werte wie das Image-ENV, ohne GC-, Header- und AOT-Flags | Heap, Metaspace und CPU-Zahl müssen zu den Ressourcen des Pods passen. |
 
 Helm, die Manifeste und Compose ersetzen `JAVA_TOOL_OPTIONS` komplett. Dort muss also immer der
 vollständige Satz stehen.
 
-Die GC- und Header-Flags stehen zusätzlich in `JAVA_TOOL_OPTIONS`, damit `check.py`, `check.sh` und
-jeder Leser des Deployments sie sehen. Die JVM wertet `JAVA_TOOL_OPTIONS` vor der Kommandozeile aus,
-bei gleichen Flags gewinnt also der `ENTRYPOINT`. Wer den GC wechseln will, muss Trainingslauf und
-`ENTRYPOINT` im Dockerfile ändern. Steht in `javaOpts` `-XX:+UseG1GC` und im `ENTRYPOINT`
-`-XX:+UseSerialGC`, startet die JVM nicht (`Multiple garbage collectors selected`).
+GC- und Header-Flags stehen nur im `ENTRYPOINT`, nie in `JAVA_TOOL_OPTIONS`. Wer den GC wechseln
+will, ändert Trainingslauf und `ENTRYPOINT` im Dockerfile. Steht in `javaOpts` `-XX:+UseG1GC` und im
+`ENTRYPOINT` `-XX:+UseSerialGC`, startet die JVM nicht (`Multiple garbage collectors selected`).
 
 Was jedes Flag bewirkt, steht in der readme unter [JVM-Flags](../readme.md#jvm-flags-java_tool_options),
 die Wahl des GC unter [Garbage-Collector-Guide](../readme.md#garbage-collector-guide).
@@ -249,6 +247,7 @@ Weitere Wege zum Image:
 
 | Weg | Was passiert |
 |---|---|
-| [.github/workflows/dockerpublish.yml](../.github/workflows/dockerpublish.yml) | baut bei Tags auf `*d` oder per `workflow_dispatch` `wlanboy/helloworld:latest` und pusht es nach Docker Hub |
+| [.github/workflows/dockerpublish.yml](../.github/workflows/dockerpublish.yml) | baut bei Tags `v*` oder per `workflow_dispatch` das Image mit `--build-arg REVISION=<Commit-SHA>` und pusht es nach Docker Hub. Aus dem Git-Tag `v1.2.3` wird der Image-Tag `1.2.3`, dazu kommt immer `latest` |
+| [.github/workflows/maven.yml](../.github/workflows/maven.yml) | führt bei Push und Pull Request auf `main` `./mvnw -B verify` aus. Hier laufen die Tests, die der Docker-Build überspringt |
 | [update.sh](../update.sh) | baut das Image, pusht es nach `registry.gmk.lan` (mit `--local` nach `localhost:5001`) und rollt `chart-hpa/` per Helm aus |
 | [tekton/](../tekton/readme.md) | baut das Image im Cluster mit BuildKit und pusht es |

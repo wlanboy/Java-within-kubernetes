@@ -7,7 +7,6 @@ metadata:
 data:
   application.properties: |
     # --- Server ---
-    server.shutdown=graceful
     server.http2.enabled=true
 
     # --- Tomcat
@@ -23,7 +22,7 @@ data:
     server.tomcat.processor-cache=200
 
     # --- Timeouts: kurz halten, damit offene Keep-Alive-Verbindungen den graceful shutdown
-    # (preStop-sleep von nur 5s, siehe Deployment) nicht verzoegern
+    # (siehe preStop im Deployment) nicht verzoegern
     # server.tomcat.connection-timeout=20s (Default)
     server.tomcat.connection-timeout=5s
     server.tomcat.keep-alive-timeout=15s
@@ -40,19 +39,8 @@ data:
     # da kein JMX-Monitoring genutzt wird (Metriken laufen ueber Actuator/Prometheus)
     server.tomcat.mbeanregistry.enabled=false
 
-    # --- Graceful shutdown: Zeitfenster muss zum terminationGracePeriodSeconds im Deployment passen ---
-    spring.lifecycle.timeout-per-shutdown-phase=30s
-
-    # --- Actuator auf eigenem Port: Health/Metrics/Prometheus sind damit nicht ueber
-    # den Kubernetes-Service/Istio erreichbar, sondern nur direkt auf dem Pod (Probes
-    # und Prometheus-Scrape gehen an der Pod-IP vorbei am Service) ---
-    management.server.port=8081
-
     # --- Actuator: fuer Kubernetes Liveness-/Readiness-Probes ---
     management.endpoints.web.exposure.include=health,info,prometheus
-    management.endpoint.health.probes.enabled=true
-    management.health.livenessstate.enabled=true
-    management.health.readinessstate.enabled=true
     # verhindert, dass interne Detail-Infos (DB-Status, Disk-Space etc.) ueber
     # /actuator/health nach aussen sichtbar werden, falls der Endpoint doch erreichbar ist
     management.endpoint.health.show-details=never

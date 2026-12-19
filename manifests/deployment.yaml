@@ -33,8 +33,9 @@ spec:
         # Fallback fuer Istio-Versionen ohne native Sidecars
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
     spec:
-      # Zeit fuer graceful shutdown (Spring: 30s) + Puffer fuer Istio-Draining
-      terminationGracePeriodSeconds: 40
+      # preStop 10s + graceful shutdown von Spring 30s (Default von
+      # spring.lifecycle.timeout-per-shutdown-phase) + 5s Puffer vor dem SIGKILL
+      terminationGracePeriodSeconds: 45
       # App braucht keinen Zugriff auf die Kubernetes-API; Token nicht mounten
       # reduziert die Angriffsflaeche (kein SA-Token im Pod, der bei einem
       # Container-Escape missbraucht werden koennte)
@@ -98,8 +99,11 @@ spec:
             - name: TZ
               value: "Europe/Berlin"
             # JAVA_TOOL_OPTIONS: JVM-Flags fuer ressourcenschonenden Betrieb im Container.
-            # GC- und Header-Flags stehen zusaetzlich im ENTRYPOINT des Images und muessen zum
-            # AOT-Cache-Trainingslauf passen (service/Dockerfile).
+            # GC- und Header-Flags (-XX:+UseSerialGC, -XX:+UseCompactObjectHeaders) und
+            # -Dspring.aot.enabled=true stehen nur im ENTRYPOINT des Images, passend zum
+            # AOT-Cache-Trainingslauf (service/Dockerfile). Nicht hier setzen: Ein anderer GC in
+            # JAVA_TOOL_OPTIONS bricht den Start mit "Multiple garbage collectors selected" ab.
+            # Der Wert ersetzt den Default aus dem Dockerfile komplett, also den vollstaendigen Satz setzen.
             # Reihenfolge der Kommentare entspricht der Reihenfolge der Flags im Wert unten:
             #   -XX:+ExitOnOutOfMemoryError               -> Prozess beendet sich sofort bei Heap-OOM statt in kaputtem Zustand weiterzulaufen; Kubernetes startet den Pod neu
             #   -Xms64m / -Xmx128m                        -> NEU (2026-11-08): fester Heap statt RAM-Prozent; gemessen ~30 MB belegt nach 170k Requests
@@ -108,11 +112,8 @@ spec:
             #   -XX:ReservedCodeCacheSize=48m             -> deckelt JIT-Code-Cache (nur C1, belegt ~14 MB)
             #   -XX:MaxDirectMemorySize=32m               -> deckelt NIO-Direct-Buffers (von Tomcat genutzt), verhindert unbemerktes Off-Heap-Wachstum
             #   -XX:-UsePerfData                          -> kein Schreiben von /tmp/hsperfdata_*; passt zu readOnlyRootFilesystem und spart I/O
-            #   -XX:+UseSerialGC                          -> Single-Threaded GC passend zu 1 CPU-Core, kein Overhead durch Parallel-/G1-GC-Threads
-            #   -XX:+UseCompactObjectHeaders              -> NEU (2026-09-27): 8 statt 12 Byte Objekt-Header (JEP 519), weniger Heap; muss wie UseSerialGC zum AOT-Cache-Trainingslauf im Dockerfile passen, sonst wird der Cache verworfen
             #   -XX:ActiveProcessorCount=1                -> JVM sieht nur 1 Core; muss zum CPU-Limit unten passen, sonst ueberschaetzte Thread-Pools/GC-Threads
             #   -XX:TieredStopAtLevel=1                   -> nur C1-Compiler (kein C2); spart CPU/Speicher fuer JIT, passend fuer kleine/kurzlebige Workloads
-            #   -Dspring.aot.enabled=true                 -> aktiviert zur Laufzeit die beim Build per spring-boot:process-aot generierten AOT-Metadaten (weniger Reflection/Proxy-Arbeit beim Start -> schnellerer, ressourcenschonenderer Boot)
             - name: JAVA_TOOL_OPTIONS
               value: >-
                 -XX:+ExitOnOutOfMemoryError
@@ -123,11 +124,8 @@ spec:
                 -XX:ReservedCodeCacheSize=48m
                 -XX:MaxDirectMemorySize=32m
                 -XX:-UsePerfData
-                -XX:+UseSerialGC
-                -XX:+UseCompactObjectHeaders
                 -XX:ActiveProcessorCount=1
                 -XX:TieredStopAtLevel=1
-                -Dspring.aot.enabled=true
           # startupProbe faengt langsame erste Requests/Klassenladen ab,
           # ohne dass liveness den Pod waehrend des Starts killt
           # timeoutSeconds hoeher als Default (1s): bei 1 CPU-Core + SerialGC
@@ -170,7 +168,7 @@ spec:
               # Native Sleep-Action (GA seit Kubernetes 1.34): der Kubelet wartet selbst,
               # kein Prozess im Container, keine Shell im Image noetig
               sleep:
-                seconds: 5
+                seconds: 10
           resources:
             requests:
               # niedrig angesetzt fuer engeres Bin-Packing im Node; Burst bis zum

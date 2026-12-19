@@ -3,8 +3,38 @@
 Neueste Einträge oben. Der aktuelle Stand mit allen Begründungen steht in [readme.md](readme.md).
 Einträge beschreiben den Stand zum jeweiligen Datum, spätere Einträge können sie überholen.
 
-Wichtig beim Ändern: GC- und Header-Flags müssen in `javaOpts`, im ENTRYPOINT und im
-Dockerfile-Trainingslauf übereinstimmen, sonst verwirft die JVM den AOT-Cache.
+Wichtig beim Ändern: GC- und Header-Flags stehen nur im ENTRYPOINT und im Dockerfile-Trainingslauf
+und müssen dort übereinstimmen, sonst verwirft die JVM den AOT-Cache. In `javaOpts` und
+`JAVA_TOOL_OPTIONS` gehören sie nicht.
+
+---
+
+## 2026-12-19: Workflows, JVM-Flags und Graceful Shutdown
+
+- **Workflows:**
+  - `dockerpublish.yml` reagiert auf Tags `v*` statt auf `*d`. Der alte Trigger war ein
+    Tippfehler.
+  - Das Image bekommt den Versions-Tag aus dem Git-Tag (`v1.2.3` wird `1.2.3`) und `latest`,
+    gebaut mit `--pull` und `--build-arg REVISION=${{ github.sha }}`.
+  - Neu ist `maven.yml` mit `./mvnw -B verify` bei Push und Pull Request auf `main`. Der
+    Docker-Build überspringt die Tests, hier laufen sie.
+- **Dockerfile:**
+  - Neues Label `org.opencontainers.image.revision` aus `ARG REVISION`. Es steht nach den
+    `COPY`-Befehlen, damit ein neuer Commit nur den Metadaten-Layer ändert.
+  - `-XX:+ExitOnOutOfMemoryError` ist vom ENTRYPOINT nach `ENV JAVA_TOOL_OPTIONS` gewandert.
+- **`JAVA_TOOL_OPTIONS`** in `chart/`, `chart-hpa/` und `manifests/` ohne `-XX:+UseSerialGC`,
+  `-XX:+UseCompactObjectHeaders` und `-Dspring.aot.enabled=true`. Die drei stehen im ENTRYPOINT.
+  Solange sie zusätzlich in `javaOpts` standen, hätte ein anderer GC dort den Start abgebrochen.
+- **Graceful Shutdown:**
+  - `preStop` wartet 10 s statt 5 s, `terminationGracePeriodSeconds` steigt von 40 auf 45
+    (10 s `preStop`, 30 s Spring, 5 s Puffer).
+  - Die Charts rechnen den Wert aus den neuen Values `shutdown.preStopSeconds`,
+    `shutdown.appSeconds` und `shutdown.bufferSeconds`. `preStopSleepSeconds` entfällt.
+  - Die ConfigMap setzt `server.shutdown=graceful`, `spring.lifecycle.timeout-per-shutdown-phase=30s`,
+    `management.endpoint.health.probes.enabled`, `management.health.livenessstate.enabled` und
+    `management.health.readinessstate.enabled` nicht mehr, weil Spring Boot 4 diese Werte als
+    Default hat. `management.server.port` ist ebenfalls raus. Den Port wertet Spring AOT beim Build
+    aus, zur Laufzeit wirkt er nicht. Er steht in der eingebauten `application.properties`.
 
 ---
 

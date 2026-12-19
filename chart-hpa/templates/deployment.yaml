@@ -27,7 +27,11 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
+      {{- if kindIs "invalid" .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ add .Values.shutdown.preStopSeconds .Values.shutdown.appSeconds .Values.shutdown.bufferSeconds }}
+      {{- else }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- end }}
       automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       {{- if .Values.podAntiAffinity.enabled }}
       affinity:
@@ -91,7 +95,7 @@ spec:
             # braucht keine Shell/kein sleep-Binary im Image
             preStop:
               sleep:
-                seconds: {{ .Values.preStopSleepSeconds }}
+                seconds: {{ .Values.shutdown.preStopSeconds }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:

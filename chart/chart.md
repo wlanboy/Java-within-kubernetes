@@ -72,7 +72,7 @@ der readme unter [Graceful Shutdown & Istio](../readme.md#graceful-shutdown--ist
 
 | Wert | Default | Wirkung |
 |---|---|---|
-| `terminationGracePeriodSeconds` | `40` | Zeit bis SIGKILL, länger als die 30 s Graceful Shutdown von Spring plus 5 s `preStop` |
+| `terminationGracePeriodSeconds` | leer | Zeit bis SIGKILL. Leer rechnet das Template `shutdown.preStopSeconds + shutdown.appSeconds + shutdown.bufferSeconds` (45 s), ein expliziter Wert überschreibt die Summe |
 | `automountServiceAccountToken` | `false` | kein Kubernetes-API-Token im Pod |
 | `podAntiAffinity.enabled` | `true` | verteilt die Replicas auf verschiedene Nodes |
 | `podAntiAffinity.weight` | `100` | Gewicht der `preferred`-Regel |
@@ -105,14 +105,14 @@ Image komplett:
 
 ```
 -XX:+ExitOnOutOfMemoryError -Xms64m -Xmx128m -Xss512k -XX:MaxMetaspaceSize=64m
--XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:-UsePerfData -XX:+UseSerialGC
--XX:+UseCompactObjectHeaders -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1
--Dspring.aot.enabled=true
+-XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:-UsePerfData
+-XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1
 ```
 
 Jedes Flag ist in der readme unter [JVM-Flags](../readme.md#jvm-flags-java_tool_options)
-begründet. `-XX:+UseSerialGC` und `-XX:+UseCompactObjectHeaders` müssen zum AOT-Cache im Image
-passen. Ein anderer GC in `javaOpts` verhindert den Start (`Multiple garbage collectors selected`).
+begründet. `-XX:+UseSerialGC`, `-XX:+UseCompactObjectHeaders` und `-Dspring.aot.enabled=true`
+stehen nur im `ENTRYPOINT` des Images, weil sie zum AOT-Cache gehören. In `javaOpts` haben sie
+nichts zu suchen: Ein anderer GC dort verhindert den Start (`Multiple garbage collectors selected`).
 Für eine Speichermessung lässt sich `-XX:NativeMemoryTracking=summary` per `--set javaOpts=...`
 ergänzen, siehe [Speicher messen](../readme.md#speicher-messen).
 
@@ -123,7 +123,9 @@ ergänzen, siehe [Speicher messen](../readme.md#speicher-messen).
 
 | Wert | Default | Wirkung |
 |---|---|---|
-| `preStopSleepSeconds` | `5` | Wartezeit vor SIGTERM, damit Istio den Pod aus dem Routing nimmt |
+| `shutdown.preStopSeconds` | `10` | Wartezeit vor SIGTERM, damit Service und Istio den Pod aus dem Routing nehmen |
+| `shutdown.appSeconds` | `30` | Zeit für den Graceful Shutdown von Spring, gleich dem Default von `spring.lifecycle.timeout-per-shutdown-phase` |
+| `shutdown.bufferSeconds` | `5` | Puffer vor dem SIGKILL |
 | `tmpSizeLimit` | `64Mi` | `sizeLimit` des `emptyDir` unter `/tmp` |
 
 ### PDB-Werte
@@ -143,7 +145,8 @@ Actuator-Einstellungen für Probes und Prometheus. Die Tabelle mit allen Propert
 readme unter [Server-/Tomcat-Konfiguration](../readme.md#server-tomcat-konfiguration-configmap).
 
 Properties, die Beans an- oder abschalten, wirken hier nicht. Spring AOT hat sie beim Build schon
-festgeschrieben. `management.server.port` steht nur zur Dokumentation in `config`.
+festgeschrieben. `management.server.port` steht deshalb nur in der eingebauten
+`application.properties`.
 
 ## Templates
 
@@ -171,7 +174,8 @@ Das Template baut das Deployment in dieser Reihenfolge auf:
 2. Im Pod-Template die Annotation `checksum/config` mit dem SHA-256 der gerenderten ConfigMap.
    Ändert sich `config`, ändert sich das Pod-Template, und `helm upgrade` rollt neue Pods aus.
    Danach folgen die `podAnnotations`.
-3. `terminationGracePeriodSeconds`, `automountServiceAccountToken` und, falls aktiviert, die
+3. `terminationGracePeriodSeconds` (explizit gesetzt oder als Summe aus `shutdown.*`),
+   `automountServiceAccountToken` und, falls aktiviert, die
    `podAntiAffinity` als `preferredDuringSchedulingIgnoredDuringExecution` mit
    `topologyKey: kubernetes.io/hostname`.
 4. Der Pod-Security-Context aus `podSecurityContext`.
@@ -180,7 +184,7 @@ Das Template baut das Deployment in dieser Reihenfolge auf:
 6. Die Umgebung. Jeder Eintrag aus `env` wird zu einer Variable, danach kommt
    `JAVA_TOOL_OPTIONS` mit dem getrimmten Inhalt von `javaOpts`.
 7. Startup-, Readiness- und Liveness-Probe als `httpGet` mit Pfad und Port aus den Values.
-8. `lifecycle.preStop.sleep.seconds` aus `preStopSleepSeconds`. Das ist die native Sleep-Action,
+8. `lifecycle.preStop.sleep.seconds` aus `shutdown.preStopSeconds`. Das ist die native Sleep-Action,
    der Kubelet wartet selbst, und das Image braucht keine Shell.
 9. `resources` aus den Values.
 10. Zwei Volumes. `config` mountet die ConfigMap read-only nach `/config`, `tmp` ist ein
@@ -235,8 +239,8 @@ Actuator-Aufruf über 1 s ziehen kann.
 
 Nach drei fehlgeschlagenen Readiness-Proben nimmt Kubernetes den Pod aus den Endpoints des
 Service. Nach drei fehlgeschlagenen Liveness-Proben startet Kubernetes den Container neu. Die
-Endpunkte `liveness` und `readiness` schaltet `management.endpoint.health.probes.enabled=true`
-in `config` frei.
+Endpunkte `liveness` und `readiness` sind ab Spring Boot 4 immer aktiv, dafür braucht `config`
+keinen Eintrag.
 
 ## Ressourcen
 

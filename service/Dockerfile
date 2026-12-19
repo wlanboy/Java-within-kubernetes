@@ -84,9 +84,10 @@ RUN for layer in dependencies observability-dependencies spring-boot-loader snap
 # spring.context.exit=onRefresh beendet die App direkt nach dem Context-Refresh. Alle beim Start
 # geladenen Klassen landen im Cache, ohne dass Tomcat Requests annimmt; der Build braucht dafür
 # weder Netzwerk noch ConfigMap.
-# GC und UseCompactObjectHeaders müssen mit ENTRYPOINT und JAVA_TOOL_OPTIONS (Helm javaOpts,
-# manifests/deployment.yaml) übereinstimmen, sonst verwirft die JVM den Cache beim Start
-# (nur eine Warnung, dann ohne Zeitgewinn). Den GC immer explizit setzen: Ohne Angabe wählt
+# GC und UseCompactObjectHeaders müssen wortgleich im ENTRYPOINT stehen, sonst verwirft die
+# JVM den Cache beim Start (nur eine Warnung, dann ohne Zeitgewinn). In JAVA_TOOL_OPTIONS
+# (Helm javaOpts, manifests/deployment.yaml) haben sie nichts zu suchen: Ein anderer GC dort
+# bricht den Start mit "Multiple garbage collectors selected" ab. Den GC immer explizit setzen: Ohne Angabe wählt
 # die JVM ihn nach CPU und RAM des Build-Containers.
 # Kein "|| [ -f ... ]"-Guard: Der Lauf endet mit Exit 0, ein Fehler soll den Build brechen.
 RUN java -XX:AOTCacheOutput=/app/app.aot \
@@ -123,6 +124,11 @@ COPY --from=build --chown=185:185 /build/extracted/application-resources/ ./
 COPY --from=build --chown=185:185 /build/extracted/application/ ./
 COPY --from=build --chown=185:185 /app/app.aot ./
 
+# Commit-SHA von außen, z. B. --build-arg REVISION=$(git rev-parse HEAD), in CI ${{ github.sha }}.
+# Steht nach den COPYs, damit ein neuer Commit nur diesen Metadaten-Layer ändert.
+ARG REVISION=unknown
+LABEL org.opencontainers.image.revision="${REVISION}"
+
 # UBI-Standarduser. In Kubernetes passend runAsUser: 185 und fsGroup: 185.
 USER 185
 # 8080 = App, 8081 = Actuator (management.server.port)
@@ -133,7 +139,8 @@ EXPOSE 8080 8081
 # Keine GC- oder Header-Flags hier: Die stehen im ENTRYPOINT und müssen zum Training passen.
 ENV JAVA_TOOL_OPTIONS="-Xms64m -Xmx128m -Xss512k \
   -XX:MaxMetaspaceSize=64m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m \
-  -XX:-UsePerfData -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1"
+  -XX:-UsePerfData -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 \
+  -XX:+ExitOnOutOfMemoryError"
 # Exec-Form ohne Shell und ohne Startskript: java ist PID 1 und bekommt SIGTERM direkt
 # (nötig für Graceful Shutdown). Hier stehen nur die Flags, die zum Image gehören:
 # Cache-Pfad sowie GC- und Header-Flags passend zum Training. Heap, Metaspace, CPU-Anzahl usw.
@@ -143,5 +150,4 @@ ENTRYPOINT ["java", \
   "-Dspring.aot.enabled=true", \
   "-XX:+UseSerialGC", \
   "-XX:+UseCompactObjectHeaders", \
-  "-XX:+ExitOnOutOfMemoryError", \
   "-jar", "/app/app.jar"]

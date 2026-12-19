@@ -61,7 +61,7 @@ autoscaling:
       # 30s abwarten (nimmt den jeweils niedrigsten Wert aus diesem Fenster),
       # damit ein kurzer Lastabfall nicht sofort zum Runterskalieren fuehrt;
       # danach hoechstens 1 Pod pro 30s abbauen, um Requests waehrend des
-      # graceful shutdown (siehe preStopSleepSeconds/terminationGracePeriodSeconds)
+      # graceful shutdown (siehe shutdown.*)
       # nicht auf zu wenige verbleibende Pods zu konzentrieren
       stabilizationWindowSeconds: 30
       podsPerPeriod: 1
@@ -86,7 +86,6 @@ podAnnotations:
   # erst starten, wenn Envoy ready ist (bei nativem Sidecar ohnehin implizit)
   proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
 
-terminationGracePeriodSeconds: 40
 automountServiceAccountToken: false
 
 podAntiAffinity:
@@ -145,9 +144,12 @@ env:
 
 # NEU: -Djava.security.egd=file:/dev/./urandom entfernt (seit JDK 9 wirkungslos,
 #      SecureRandom blockiert unter Linux ohnehin nicht mehr, siehe readme.md)
-# NEU: -XX:+UseCompactObjectHeaders (JEP 519): 8 statt 12 Byte Objekt-Header,
-#      weniger Heap-Verbrauch. Muss zum AOT-Cache-Trainingslauf im Dockerfile
-#      passen (ebenso -XX:+UseSerialGC), sonst verwirft die JVM den Cache.
+# GC- und Header-Flags (-XX:+UseSerialGC, -XX:+UseCompactObjectHeaders) und
+#      -Dspring.aot.enabled=true stehen nur im ENTRYPOINT des Images, passend zum
+#      AOT-Cache-Training. Nicht hier setzen: Ein anderer GC in JAVA_TOOL_OPTIONS
+#      bricht den Start mit "Multiple garbage collectors selected" ab.
+#      javaOpts ersetzt den Default aus dem Dockerfile komplett, also immer den
+#      vollstaendigen Satz setzen.
 # Speicher messen: -XX:NativeMemoryTracking=summary temporaer per --set javaOpts
 #      ergaenzen, dann "jcmd 1 VM.native_memory summary" (siehe readme.md).
 # NEU (2026-11-08): fester Heap -Xms64m/-Xmx128m statt Max-/InitialRAMPercentage=70
@@ -165,11 +167,8 @@ javaOpts: >-
   -XX:ReservedCodeCacheSize=48m
   -XX:MaxDirectMemorySize=32m
   -XX:-UsePerfData
-  -XX:+UseSerialGC
-  -XX:+UseCompactObjectHeaders
   -XX:ActiveProcessorCount=1
   -XX:TieredStopAtLevel=1
-  -Dspring.aot.enabled=true
 
 # NEU (2026-11-08): requests 250m/256Mi -> 100m/160Mi, limit memory 512Mi -> 320Mi.
 #   requests.memory: gemessener RSS unter Last ~120 MiB + Puffer
@@ -212,7 +211,20 @@ livenessProbe:
   timeoutSeconds: 5
   failureThreshold: 3
 
-preStopSleepSeconds: 5
+# Graceful Shutdown. terminationGracePeriodSeconds berechnet das Template aus
+# preStopSeconds + appSeconds + bufferSeconds (Default 10 + 30 + 5 = 45).
+shutdown:
+  # Wartezeit im preStop-Hook vor SIGTERM, damit Service und Istio den Pod aus dem
+  # Routing nehmen
+  preStopSeconds: 10
+  # Zeit, die Spring nach SIGTERM fuer offene Requests hat. Entspricht dem Default von
+  # spring.lifecycle.timeout-per-shutdown-phase (30s). Wer den Spring-Wert in der
+  # eingebauten application.properties aendert, zieht diesen Wert mit.
+  appSeconds: 30
+  # Puffer vor dem SIGKILL
+  bufferSeconds: 5
+# Leer: Summe aus shutdown.*. Ein expliziter Wert ueberschreibt die Berechnung.
+terminationGracePeriodSeconds:
 
 # NEU: Obergrenze fuer das /tmp-emptyDir (Tomcat-Work-Dir, JVM-Attach-Socket fuer jcmd)
 tmpSizeLimit: 64Mi
@@ -242,7 +254,6 @@ podDisruptionBudget:
 # application.properties Inhalt fuer die ConfigMap (siehe manifests/configmap.yaml)
 config: |
   # --- Server ---
-  server.shutdown=graceful
   server.http2.enabled=true
 
   # --- Tomcat
@@ -259,7 +270,7 @@ config: |
   server.tomcat.processor-cache=200
 
   # --- Timeouts: kurz halten, damit offene Keep-Alive-Verbindungen den graceful shutdown
-  # (preStop-sleep von nur 5s, siehe Deployment) nicht verzoegern
+  # (siehe shutdown.* bzw. preStop im Deployment) nicht verzoegern
   # server.tomcat.connection-timeout=20s (Default)
   server.tomcat.connection-timeout=5s
   server.tomcat.keep-alive-timeout=15s
@@ -276,19 +287,8 @@ config: |
   # da kein JMX-Monitoring genutzt wird (Metriken laufen ueber Actuator/Prometheus)
   server.tomcat.mbeanregistry.enabled=false
 
-  # --- Graceful shutdown: Zeitfenster muss zum terminationGracePeriodSeconds im Deployment passen ---
-  spring.lifecycle.timeout-per-shutdown-phase=30s
-
-  # --- Actuator auf eigenem Port: Health/Metrics/Prometheus sind damit nicht ueber
-  # den Kubernetes-Service/Istio erreichbar, sondern nur direkt auf dem Pod (Probes
-  # und Prometheus-Scrape gehen an der Pod-IP vorbei am Service) ---
-  management.server.port=8081
-
   # --- Actuator: fuer Kubernetes Liveness-/Readiness-Probes ---
   management.endpoints.web.exposure.include=health,info,prometheus
-  management.endpoint.health.probes.enabled=true
-  management.health.livenessstate.enabled=true
-  management.health.readinessstate.enabled=true
   # verhindert, dass interne Detail-Infos (DB-Status, Disk-Space etc.) ueber
   # /actuator/health nach aussen sichtbar werden, falls der Endpoint doch erreichbar ist
   management.endpoint.health.show-details=never
