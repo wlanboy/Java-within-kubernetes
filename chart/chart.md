@@ -4,7 +4,7 @@ Diese Datei erklärt das Helm-Chart in `chart/`, das den Spring-Boot-Service mit
 deployt. Sie geht `Chart.yaml`, `values.yaml` und jedes Template durch, beschreibt Probes,
 Ressourcen und das PodDisruptionBudget und listet die Befehle für Install, Upgrade und Rollback.
 
-Die Begründungen für JVM-Flags, Tomcat-Properties und Limits stehen in der [readme](../readme.md).
+Die Begründungen für JVM-Flags, Tomcat-Properties und Limits stehen in [docs/](../docs/).
 Das Chart mit HorizontalPodAutoscaler beschreibt [chart-hpa.md](../chart-hpa/chart-hpa.md).
 
 ## Dateien im Überblick
@@ -66,7 +66,7 @@ Rohmanifeste nutzen dagegen `IfNotPresent`.
 | `proxy.istio.io/config` | `{"holdApplicationUntilProxyStarts": true}` | Fallback für Istio-Versionen ohne native Sidecars |
 
 Ohne Istio im Cluster haben die beiden Istio-Annotations keine Wirkung. Die Begründung steht in
-der readme unter [Graceful Shutdown & Istio](../readme.md#graceful-shutdown--istio).
+der Doku unter [Graceful Shutdown & Istio](../docs/graceful-shutdown.md).
 
 ### Pod-Einstellungen und Security-Context
 
@@ -91,7 +91,7 @@ der readme unter [Graceful Shutdown & Istio](../readme.md#graceful-shutdown--ist
 `ports.management` ändert nur den Container-Port im Deployment. Auf welchem Port Actuator
 lauscht, legt `management.server.port=8081` in der eingebauten `application.properties` fest.
 Spring AOT wertet diesen Wert beim Build aus, siehe
-[Build-Zeit-Properties](../readme.md#build-zeit-properties-applicationproperties). Beide Werte
+[Build-Zeit-Properties](../docs/build-properties.md). Beide Werte
 müssen also zusammenpassen.
 
 ### Umgebung und JVM-Flags
@@ -109,12 +109,12 @@ Image komplett:
 -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1
 ```
 
-Jedes Flag ist in der readme unter [JVM-Flags](../readme.md#jvm-flags-java_tool_options)
+Jedes Flag ist in der Doku unter [JVM-Flags](../docs/jvm-flags.md)
 begründet. `-XX:+UseSerialGC`, `-XX:+UseCompactObjectHeaders` und `-Dspring.aot.enabled=true`
 stehen nur im `ENTRYPOINT` des Images, weil sie zum AOT-Cache gehören. In `javaOpts` haben sie
 nichts zu suchen: Ein anderer GC dort verhindert den Start (`Multiple garbage collectors selected`).
 Für eine Speichermessung lässt sich `-XX:NativeMemoryTracking=summary` per `--set javaOpts=...`
-ergänzen, siehe [Speicher messen](../readme.md#speicher-messen).
+ergänzen, siehe [Speicher messen](../docs/speicher-messen.md).
 
 ### Ressourcen, Probes und Shutdown
 
@@ -142,7 +142,7 @@ ergänzen, siehe [Speicher messen](../readme.md#speicher-messen).
 Tomcat-Grenzen (`max-connections=512`, `accept-count=100`, `processor-cache=200`), kurze
 Timeouts, `forward-headers-strategy=framework`, abgeschaltete Tomcat-MBeans und die
 Actuator-Einstellungen für Probes und Prometheus. Die Tabelle mit allen Properties steht in der
-readme unter [Server-/Tomcat-Konfiguration](../readme.md#server-tomcat-konfiguration-configmap).
+Doku unter [Server-/Tomcat-Konfiguration](../docs/tomcat-konfiguration.md).
 
 Properties, die Beans an- oder abschalten, wirken hier nicht. Spring AOT hat sie beim Build schon
 festgeschrieben. `management.server.port` steht deshalb nur in der eingebauten
@@ -252,7 +252,7 @@ keinen Eintrag.
 
 Das CPU-Limit 1 passt zu `-XX:ActiveProcessorCount=1`. Der Speicher-Request liegt knapp über dem
 gemessenen RSS unter Last. Das Limit deckt den Heap von 128 MB und die Off-Heap-Bereiche ab. Die
-Rechnung steht in der readme unter [Resource-Limits](../readme.md#resource-limits). `-Xmx` in
+Rechnung steht in der Doku unter [Resource-Limits](../docs/resource-limits.md). `-Xmx` in
 `javaOpts` und `resources.limits.memory` müssen sich immer gemeinsam ändern.
 
 ## PodDisruptionBudget
@@ -311,7 +311,7 @@ helm install hello-world chart --namespace demo -f my-values.yaml
 
 ```bash
 helm upgrade hello-world chart --namespace demo
-# oder Install und Upgrade in einem Schritt, so steht es auch in der readme
+# oder Install und Upgrade in einem Schritt, so steht es auch in der Doku
 helm upgrade --install hello-world chart --namespace demo
 
 kubectl rollout status -n demo deployment/hello-world

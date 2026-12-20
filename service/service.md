@@ -4,8 +4,8 @@ Diese Datei erklärt den Spring-Boot-Service in `service/`. Sie beschreibt Code 
 geht das Dockerfile Schritt für Schritt durch, erklärt die Layer aus `src/layers.xml`, die
 Verteilung der JVM-Flags und die Build-Befehle.
 
-Spring AOT, den JDK-AOT-Cache mit Messwerten und die Begründung jedes JVM-Flags beschreibt die
-[readme](../readme.md).
+Spring AOT, den JDK-AOT-Cache mit Messwerten und die Begründung jedes JVM-Flags beschreiben die
+Dateien in [docs/](../docs/).
 
 ## Dateien im Überblick
 
@@ -46,8 +46,8 @@ Die eingebaute [application.properties](src/main/resources/application.propertie
 vier Werte. `spring.application.name=helloworld`, `management.server.port=8081`,
 `management.endpoints.web.exposure.include=health,info,prometheus` und
 `spring.threads.virtual.enabled=true`. Die letzten drei wertet Spring AOT beim Build aus, zur
-Laufzeit aus der ConfigMap gesetzt hätten sie keine Wirkung. Die Begründung steht in der readme
-unter [Build-Zeit-Properties](../readme.md#build-zeit-properties-applicationproperties). Alle
+Laufzeit aus der ConfigMap gesetzt hätten sie keine Wirkung. Die Begründung steht in der Doku
+unter [Build-Zeit-Properties](../docs/build-properties.md). Alle
 übrigen Server- und Actuator-Einstellungen kommen aus der ConfigMap.
 
 ## Abhängigkeiten
@@ -61,7 +61,7 @@ Die [pom.xml](pom.xml) erbt von `spring-boot-starter-parent` 4.1.2 und setzt `ja
 | `micrometer-registry-prometheus` | Endpunkt `/actuator/prometheus` |
 | `spring-boot-starter-actuator-test`, `spring-boot-starter-webmvc-test` | nur für Tests |
 
-Warum WebSocket und EL fehlen, steht in der readme unter [Minimaler Tomcat](../readme.md#minimaler-tomcat).
+Warum WebSocket und EL fehlen, steht in der Doku unter [Minimaler Tomcat](../docs/minimaler-tomcat.md).
 EL muss zurück, sobald `spring-boot-starter-validation` dazukommt.
 
 Zwei Plugins sind konfiguriert. `spring-boot-maven-plugin` aktiviert die Layer und liest ihre
@@ -145,7 +145,7 @@ Fehler bricht den Build ab.
 Der Cache gilt nur, wenn Classpath, JVM-Build und die Flags `-XX:+UseSerialGC` und
 `-XX:+UseCompactObjectHeaders` zur Laufzeit gleich sind. Passt etwas nicht, startet die App ohne
 Zeitgewinn und schreibt eine `[aot]`-Warnung ins Log. Die Messwerte und die Prüfbefehle stehen in der
-readme unter [JDK-AOT-Cache](../readme.md#jdk-aot-cache).
+Doku unter [JDK-AOT-Cache](../docs/docker-image.md#jdk-aot-cache).
 
 ### Runtime-Stage
 
@@ -213,8 +213,8 @@ GC- und Header-Flags stehen nur im `ENTRYPOINT`, nie in `JAVA_TOOL_OPTIONS`. Wer
 will, ändert Trainingslauf und `ENTRYPOINT` im Dockerfile. Steht in `javaOpts` `-XX:+UseG1GC` und im
 `ENTRYPOINT` `-XX:+UseSerialGC`, startet die JVM nicht (`Multiple garbage collectors selected`).
 
-Was jedes Flag bewirkt, steht in der readme unter [JVM-Flags](../readme.md#jvm-flags-java_tool_options),
-die Wahl des GC unter [Garbage-Collector-Guide](../readme.md#garbage-collector-guide).
+Was jedes Flag bewirkt, steht in der Doku unter [JVM-Flags](../docs/jvm-flags.md),
+die Wahl des GC unter [Garbage-Collector-Guide](../docs/garbage-collector.md).
 
 ## Build
 
