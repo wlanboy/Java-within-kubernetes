@@ -15,7 +15,8 @@ Die Verzeichnisse haben eigene Erklärungen:
 | [service/service.md](service/service.md) | Spring-Boot-Service, Dockerfile Schritt für Schritt, `src/layers.xml`, Verteilung der JVM-Flags, Build |
 | [chart/chart.md](chart/chart.md) | Helm-Chart mit allen Values und Templates, Probes, Ressourcen, PDB, Helm-Befehle |
 | [manifests/manifests.md](manifests/manifests.md) | Rohmanifeste und die Skripte `deploy.sh`, `check.sh`, `last.sh`, `undeploy.sh` |
-| [chart-hpa/chart-hpa.md](chart-hpa/chart-hpa.md) | Helm-Befehle und Lasttest für das Chart mit HorizontalPodAutoscaler |
+| [chart-hpa/chart-hpa.md](chart-hpa/chart-hpa.md) | Helm-Befehle und Lasttest für das Chart mit HorizontalPodAutoscaler (Prometheus Adapter) |
+| [chart-keda/chart-keda.md](chart-keda/chart-keda.md) | Dasselbe mit KEDA `ScaledObject` statt HPA plus Prometheus Adapter |
 | [tekton/readme.md](tekton/readme.md) | Image-Build im Cluster mit Tekton und BuildKit |
 
 ## Aspekte

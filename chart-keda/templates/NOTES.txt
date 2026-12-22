@@ -1,0 +1,24 @@
+{{ include "hello-world-keda.fullname" . }} wurde in Namespace {{ .Release.Namespace }} deployed.
+
+Rollout-Status pruefen:
+  kubectl rollout status -n {{ .Release.Namespace }} deployment/{{ include "hello-world-keda.fullname" . }}
+
+Service erreichen (Port-Forward):
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "hello-world-keda.fullname" . }} 8080:{{ .Values.service.port }}
+{{- if .Values.keda.enabled }}
+
+KEDA-Status pruefen (ScaledObject und der von KEDA angelegte HPA):
+  kubectl get scaledobject -n {{ .Release.Namespace }} {{ include "hello-world-keda.fullname" . }}
+  kubectl get hpa -n {{ .Release.Namespace }} keda-hpa-{{ include "hello-world-keda.fullname" . }} -w
+
+Hinweis: Skaliert zwischen {{ .Values.keda.minReplicaCount }} und {{ .Values.keda.maxReplicaCount }} Replicas anhand:
+{{- if .Values.keda.cpu.enabled }}
+  - CPU-Auslastung (Ziel: {{ .Values.keda.cpu.targetAverageUtilization }}%), ueber metrics-server (metrics.k8s.io).
+{{- end }}
+{{- if .Values.keda.requestsTrigger.enabled }}
+  - Request-Rate per Prometheus-Trigger (Ziel: {{ .Values.keda.requestsTrigger.threshold }} Requests/s pro Pod im Durchschnitt).
+    Der KEDA-Operator fragt dafuer Prometheus unter {{ .Values.keda.requestsTrigger.serverAddress }} ab.
+    Voraussetzung: KEDA ist im Cluster installiert und die Query liefert gegen den eigenen
+    Istio-/Prometheus-Datenbestand einen Wert (siehe keda.requestsTrigger in values.yaml).
+{{- end }}
+{{- end }}

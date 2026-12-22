@@ -3,6 +3,13 @@
 Kommando-Referenz für das Chart [chart-hpa/](chart-hpa/) (hello-world-hpa mit HorizontalPodAutoscaler).
 Alle Beispiele nehmen Release-Name `hello-world` und Namespace `default` an – bei Bedarf anpassen.
 
+> **Hinweis zum Prometheus Adapter:** Die Request-Metrik dieses Charts kommt über den
+> [Prometheus Adapter](https://github.com/kubernetes-sigs/prometheus-adapter). Dessen Maintainer haben
+> angekündigt, das Projekt künftig abzukündigen, und empfehlen stattdessen KEDA
+> (Issue [#701](https://github.com/kubernetes-sigs/prometheus-adapter/issues/701)). Eine fertige KEDA-Variante
+> dieses Charts liegt unter [chart-keda/](../chart-keda/chart-keda.md): gleiches Deployment, aber mit
+> `ScaledObject` statt HPA plus Adapter, PromQL direkt im Trigger und Scale-to-Zero ohne Feature-Gate.
+
 ## Vorbereitung
 
 ```bash

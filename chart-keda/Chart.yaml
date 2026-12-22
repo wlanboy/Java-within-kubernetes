@@ -1,0 +1,6 @@
+apiVersion: v2
+name: hello-world-keda
+description: Helm chart fuer den hello-world Spring Boot Service mit KEDA ScaledObject (Skalierung nach Requests, Scale-to-Zero)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

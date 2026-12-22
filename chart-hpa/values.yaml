@@ -7,7 +7,13 @@ replicaCount: 1
 # (metrics-server, sofort nutzbar) und/oder Requests/Sekunde pro Pod
 # (custom.metrics.k8s.io, benoetigt zusaetzlich einen Custom-Metrics-Adapter
 # wie z.B. Prometheus Adapter mit einer Regel, die http_server_requests_seconds_count
-# aus Actuator/Micrometer in http_requests_per_second pro Pod umrechnet). Der
+# aus Actuator/Micrometer in http_requests_per_second pro Pod umrechnet).
+#
+# HINWEIS: Der Prometheus Adapter ist von seinen Maintainern zur kuenftigen
+# Deprecation vorgesehen (Empfehlung: KEDA, siehe Issue kubernetes-sigs/
+# prometheus-adapter#701). Eine KEDA-Variante dieses Charts liegt unter
+# ../chart-keda/ (ScaledObject statt HPA plus Adapter).
+# Der
 # Adapter ist bewusst NICHT Teil dieses Charts (cluster-weiter Singleton-Dienst:
 # ClusterRole/-Binding + APIService koennen nur einmal pro Cluster existieren,
 # siehe raspberrypi/prometheus/prometheus.sh). Solange kein solcher Adapter

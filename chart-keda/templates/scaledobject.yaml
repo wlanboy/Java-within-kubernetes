@@ -1,0 +1,79 @@
+{{- if .Values.keda.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "hello-world-keda.fullname" . }}
+  labels:
+    {{- include "hello-world-keda.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    # kind/apiVersion default auf das Deployment (apps/v1). Reicht hier.
+    name: {{ include "hello-world-keda.fullname" . }}
+  minReplicaCount: {{ .Values.keda.minReplicaCount }}
+  maxReplicaCount: {{ .Values.keda.maxReplicaCount }}
+  # pollingInterval: wie oft der KEDA-Operator die Trigger (Prometheus) abfragt.
+  # Entspricht in etwa der kube-controller-manager HPA-Sync-Period beim reinen HPA.
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  # cooldownPeriod: Zeit ohne Aktivierung (Metrik unter activationThreshold), bevor
+  # KEDA das Deployment wieder auf minReplicaCount (0) herunterskaliert. Greift nur
+  # fuer den Uebergang auf 0 - das Herunterskalieren zwischen N..1 steuert der
+  # scaleDown-behavior-Block weiter unten.
+  cooldownPeriod: {{ .Values.keda.cooldownPeriod }}
+  advanced:
+    # KEDA legt zum Skalieren zwischen 1..max selbst einen HorizontalPodAutoscaler an
+    # (minReplicas: 1). Den Uebergang 0<->1 macht der KEDA-Operator direkt, NICHT der
+    # HPA - deshalb braucht dieses Chart kein Feature-Gate HPAScaleToZero am
+    # kube-apiserver (anders als chart-hpa, siehe dortige values.yaml).
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: {{ .Values.keda.behavior.scaleUp.stabilizationWindowSeconds }}
+          policies:
+            - type: Pods
+              value: {{ .Values.keda.behavior.scaleUp.podsPerPeriod }}
+              periodSeconds: {{ .Values.keda.behavior.scaleUp.periodSeconds }}
+        scaleDown:
+          stabilizationWindowSeconds: {{ .Values.keda.behavior.scaleDown.stabilizationWindowSeconds }}
+          policies:
+            - type: Pods
+              value: {{ .Values.keda.behavior.scaleDown.podsPerPeriod }}
+              periodSeconds: {{ .Values.keda.behavior.scaleDown.periodSeconds }}
+  triggers:
+    {{- if .Values.keda.cpu.enabled }}
+    # CPU-Trigger ueber den metrics-server. Standardmaessig aus, weil eine
+    # CPU-Metrik echtes Scale-to-Zero verhindert: KEDA skaliert nur dann auf 0,
+    # wenn ALLE Trigger inaktiv sind, und die CPU-Grundlast eines laufenden Pods
+    # (JVM, GC) ist praktisch nie 0.
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: {{ .Values.keda.cpu.targetAverageUtilization | quote }}
+    {{- end }}
+    {{- if .Values.keda.requestsTrigger.enabled }}
+    # Prometheus-Trigger: KEDA fragt Prometheus direkt mit PromQL ab - keine
+    # cluster-weite Adapter-ConfigMap und kein custom.metrics.k8s.io APIService
+    # mehr noetig (anders als chart-hpa mit dem Prometheus Adapter).
+    #
+    # metricType AverageValue: KEDA teilt den Query-Wert durch die aktuelle
+    # Replica-Zahl und vergleicht gegen threshold - dieselbe Semantik wie die
+    # Object-Metrik mit targetAverageValue im chart-hpa. Die Query liefert also
+    # die GESAMT-Request-Rate (Summe), nicht schon pro Pod.
+    #
+    # Gemessen am istio-ingressgateway (reporter="source"), NICHT an den App-Pods:
+    # Diese Zeitreihe existiert auch bei 0 laufenden Pods (das Gateway versucht zu
+    # routen und zaehlt mit), sodass KEDA aus 0 wieder hochskalieren kann.
+    # ACHTUNG: Label-Namen (destination_service_name, reporter) und der
+    # serverAddress an die eigene Istio-/Prometheus-Installation anpassen.
+    - type: prometheus
+      metricType: AverageValue
+      metadata:
+        serverAddress: {{ .Values.keda.requestsTrigger.serverAddress | quote }}
+        query: {{ .Values.keda.requestsTrigger.query | quote }}
+        # Zielwert pro Pod (Requests/s) - entspricht targetAverageValue im chart-hpa.
+        threshold: {{ .Values.keda.requestsTrigger.threshold | quote }}
+        # Ab diesem GESAMT-Wert aktiviert KEDA den ersten Pod (0 -> 1). Darunter
+        # bleibt das Deployment bei minReplicaCount. Knapp ueber 0 waehlen, damit
+        # schon der erste Request aus dem Ruhezustand weckt.
+        activationThreshold: {{ .Values.keda.requestsTrigger.activationThreshold | quote }}
+    {{- end }}
+{{- end }}

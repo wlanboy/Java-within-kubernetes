@@ -1,0 +1,304 @@
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+# KEDA ScaledObject: skaliert die Anzahl der Pods anhand der Request-Rate
+# (Prometheus-Trigger, PromQL direkt) und/oder CPU-Auslastung (metrics-server).
+# KEDA loest hier den Prometheus Adapter aus chart-hpa ab:
+#   - Die PromQL steht direkt im Trigger (requestsTrigger.query), nicht in einer
+#     cluster-weiten Adapter-ConfigMap, und es braucht keinen custom.metrics.k8s.io
+#     APIService. Der KEDA-Operator fragt Prometheus selbst ab.
+#   - Scale-to-Zero ist nativ: KEDA macht den Uebergang 0<->1 ueber seinen Operator.
+#     Daher ist KEIN Feature-Gate HPAScaleToZero am kube-apiserver noetig (chart-hpa
+#     braucht es). Fuer 1..max legt KEDA intern einen HPA (minReplicas: 1) an.
+# Voraussetzung: KEDA ist im Cluster installiert (CRD keda.sh/v1alpha1, Operator
+# und metrics-apiserver, i.d.R. im Namespace "keda"). Ohne KEDA rendert das Chart
+# zwar, aber das ScaledObject bleibt wirkungslos.
+#
+# Damit KEDA aus 0 wieder hochskalieren kann, muss die requestsTrigger.query auch
+# bei 0 laufenden Pods einen Wert liefern koennen - sie misst daher den Traffic am
+# istio-ingressgateway (reporter="source"), nicht an den App-Pods.
+keda:
+  enabled: true
+  minReplicaCount: 0
+  maxReplicaCount: 5
+  # pollingInterval: Abstand, in dem der KEDA-Operator die Trigger abfragt (Sekunden).
+  pollingInterval: 15
+  # cooldownPeriod: Zeit ohne Aktivierung, bevor KEDA wieder auf 0 skaliert (Sekunden).
+  cooldownPeriod: 30
+  cpu:
+    # Standardmaessig deaktiviert, da eine CPU-Metrik echtes Scale-to-Zero
+    # verhindert: die CPU-Utilization ist bei einem laufenden Pod (JVM-Grundlast,
+    # GC, ...) praktisch nie exakt 0%. KEDA skaliert nur dann auf 0, wenn ALLE
+    # Trigger inaktiv sind - ein aktiver CPU-Trigger haelt also dauerhaft 1 Replica.
+    enabled: false
+    targetAverageUtilization: 70
+  requestsTrigger:
+    enabled: true
+    # serverAddress des Prometheus-Servers, den der KEDA-Operator abfragt.
+    serverAddress: "http://prometheus.monitoring.svc.cluster.local:9090"
+    # PromQL fuer die GESAMT-Request-Rate (nicht pro Pod - KEDA teilt bei
+    # metricType AverageValue selbst durch die Replica-Zahl). Gemessen am
+    # istio-ingressgateway, damit die Serie auch bei 0 Pods existiert. Label-Namen
+    # an die eigene Istio-/Prometheus-Installation anpassen.
+    query: >-
+      sum(rate(istio_requests_total{destination_service_name="hello-world-keda",reporter="source"}[1m]))
+    # Zielwert pro Pod (Requests/s) - entspricht targetAverageValue im chart-hpa.
+    threshold: "5"
+    # Ab diesem GESAMT-Wert weckt KEDA den ersten Pod (0 -> 1).
+    activationThreshold: "0.01"
+  # behavior steuert, wie schnell/vorsichtig der von KEDA angelegte HPA zwischen
+  # 1..max reagiert (der Uebergang 0<->1 laeuft ueber cooldownPeriod/activationThreshold):
+  #   stabilizationWindowSeconds: der HPA schaut auf alle Recommendations der
+  #     letzten N Sekunden und nimmt davon das fuer die Scale-Richtung "sicherste"
+  #     (bei scaleUp das Maximum, bei scaleDown das Minimum). 0 = keine Verzoegerung;
+  #     ein hoeherer Wert glaettet kurzfristige Ausschlaege (Flapping).
+  #   podsPerPeriod / periodSeconds: begrenzt zusaetzlich, wie viele Pods pro
+  #     periodSeconds hoechstens dazu- (scaleUp) bzw. abgebaut (scaleDown) werden.
+  behavior:
+    scaleUp:
+      # sofort reagieren (kein Stabilization-Delay), aber pro 15s hoechstens
+      # 2 neue Pods, damit nicht bei einem kurzen Spitzenwert sofort auf
+      # maxReplicaCount hochgeschossen wird
+      stabilizationWindowSeconds: 0
+      podsPerPeriod: 2
+      periodSeconds: 15
+    scaleDown:
+      # 30s abwarten (nimmt den jeweils niedrigsten Wert aus diesem Fenster),
+      # damit ein kurzer Lastabfall nicht sofort zum Runterskalieren fuehrt;
+      # danach hoechstens 1 Pod pro 30s abbauen, um Requests waehrend des
+      # graceful shutdown (siehe shutdown.*)
+      # nicht auf zu wenige verbleibende Pods zu konzentrieren
+      stabilizationWindowSeconds: 30
+      podsPerPeriod: 1
+      periodSeconds: 30
+
+image:
+  repository: wlanboy/helloworld
+  tag: latest
+  pullPolicy: IfNotPresent
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8081"
+  prometheus.io/path: "/actuator/prometheus"
+  # NEU: Istio-Sidecar als nativen Sidecar (initContainer mit restartPolicy:
+  # Always, Kubernetes >= 1.29) injizieren. Kubernetes startet ihn garantiert
+  # VOR dem App-Container und beendet ihn erst NACH ihm. Ohne das kann die App
+  # beim Start Requests senden, bevor Envoy bereit ist, und beim Shutdown
+  # (preStop + graceful shutdown) ist Envoy evtl. schon weg.
+  sidecar.istio.io/nativeSidecar: "true"
+  # NEU: Fallback fuer Cluster/Istio-Versionen ohne native Sidecars: App-Container
+  # erst starten, wenn Envoy ready ist (bei nativem Sidecar ohnehin implizit)
+  proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
+
+automountServiceAccountToken: false
+
+podAntiAffinity:
+  enabled: true
+  weight: 100
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 185
+  fsGroup: 185
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 80
+
+# Istio Gateway + VirtualService: erzeugt istio_requests_total am
+# istio-ingressgateway, damit diese Metrik (unabhaengig von laufenden App-Pods)
+# vom KEDA-Prometheus-Trigger als Quelle fuer echtes Scale-to-Zero dienen kann
+# (siehe keda.requestsTrigger.query und templates/scaledobject.yaml).
+istio:
+  gateway:
+    enabled: true
+    hosts:
+      - "hello-world.local"
+      - "hello-world.gmk.lan"
+    # Retries am Envoy-Gateway: faengt Requests ab, die waehrend eines
+    # Scale-up-aus-0 auf "503 no healthy upstream" laufen, weil noch kein
+    # Pod bereit ist. Envoy wiederholt den Request automatisch, bis entweder
+    # ein Pod ready ist oder das Retry-Budget (attempts * perTryTimeout)
+    # aufgebraucht ist. Deckt NICHT jeden Cold-Start ab: Metrik-Latenz
+    # (Prometheus-Scrape + KEDA-pollingInterval) plus Pod-Start koennen
+    # laenger dauern als das Budget - dann bleibt ein 503 beim Client, ein
+    # erneuter Retry auf Client-Seite hilft dann i.d.R. schon.
+    retries:
+      enabled: true
+      attempts: 5
+      perTryTimeout: "3s"
+      retryOn: "503,connect-failure,refused-stream"
+
+ports:
+  http: 8080
+  management: 8081
+
+env:
+  TZ: "Europe/Berlin"
+  SPRING_CONFIG_ADDITIONAL_LOCATION: "optional:file:/config/"
+
+# NEU: -Djava.security.egd=file:/dev/./urandom entfernt (seit JDK 9 wirkungslos,
+#      SecureRandom blockiert unter Linux ohnehin nicht mehr, siehe readme.md)
+# GC- und Header-Flags (-XX:+UseSerialGC, -XX:+UseCompactObjectHeaders) und
+#      -Dspring.aot.enabled=true stehen nur im ENTRYPOINT des Images, passend zum
+#      AOT-Cache-Training. Nicht hier setzen: Ein anderer GC in JAVA_TOOL_OPTIONS
+#      bricht den Start mit "Multiple garbage collectors selected" ab.
+#      javaOpts ersetzt den Default aus dem Dockerfile komplett, also immer den
+#      vollstaendigen Satz setzen.
+# Speicher messen: -XX:NativeMemoryTracking=summary temporaer per --set javaOpts
+#      ergaenzen, dann "jcmd 1 VM.native_memory summary" (siehe readme.md).
+# NEU (2026-11-08): fester Heap -Xms64m/-Xmx128m statt Max-/InitialRAMPercentage=70
+#      (bei 512Mi-Limit waren das 358Mi Initial-Heap). Gemessen in kind/Docker nach
+#      170k Requests: Heap ~30 MB belegt, 146 MB committed (NMT), RSS ~120 MiB.
+#      MaxMetaspaceSize 96m -> 64m (belegt 6 MB, Klassen liegen im AOT-Cache),
+#      ReservedCodeCacheSize=48m (nur C1, belegt 14 MB), -Xss512k.
+#      NativeMemoryTracking=summary nach der Messung entfernt.
+javaOpts: >-
+  -XX:+ExitOnOutOfMemoryError
+  -Xms64m
+  -Xmx128m
+  -Xss512k
+  -XX:MaxMetaspaceSize=64m
+  -XX:ReservedCodeCacheSize=48m
+  -XX:MaxDirectMemorySize=32m
+  -XX:-UsePerfData
+  -XX:ActiveProcessorCount=1
+  -XX:TieredStopAtLevel=1
+
+# NEU (2026-11-08): requests 250m/256Mi -> 100m/160Mi, limit memory 512Mi -> 320Mi.
+#   requests.memory: gemessener RSS unter Last ~120 MiB + Puffer
+#   limits.memory:   Heap 128 + AOT-Cache 64 + Code-Cache 48 + Metaspace + Direct 32
+#                    + Threads/GC/Sonstiges
+#   requests.cpu:    Leerlauf nahe 0; Start und Lastspitzen bursten bis zum Limit (1 Core)
+resources:
+  requests:
+    cpu: "100m"
+    memory: "160Mi"
+    ephemeral-storage: "128Mi"
+  limits:
+    cpu: "1"
+    memory: "320Mi"
+    ephemeral-storage: "256Mi"
+
+startupProbe:
+  path: /actuator/health/readiness
+  port: management
+  # periodSeconds: 1 statt 2 verkuerzt die Erkennungslatenz nach Scale-up-aus-0
+  # im Schnitt um ~0.5s; failureThreshold entsprechend verdoppelt, damit das
+  # max. Zeitfenster (failureThreshold * periodSeconds = 60s) gleich bleibt.
+  failureThreshold: 60
+  periodSeconds: 1
+  timeoutSeconds: 5
+
+readinessProbe:
+  path: /actuator/health/readiness
+  port: management
+  initialDelaySeconds: 0
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+livenessProbe:
+  path: /actuator/health/liveness
+  port: management
+  initialDelaySeconds: 0
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# Graceful Shutdown. terminationGracePeriodSeconds berechnet das Template aus
+# preStopSeconds + appSeconds + bufferSeconds (Default 10 + 30 + 5 = 45).
+shutdown:
+  # Wartezeit im preStop-Hook vor SIGTERM, damit Service und Istio den Pod aus dem
+  # Routing nehmen
+  preStopSeconds: 10
+  # Zeit, die Spring nach SIGTERM fuer offene Requests hat. Entspricht dem Default von
+  # spring.lifecycle.timeout-per-shutdown-phase (30s). Wer den Spring-Wert in der
+  # eingebauten application.properties aendert, zieht diesen Wert mit.
+  appSeconds: 30
+  # Puffer vor dem SIGKILL
+  bufferSeconds: 5
+# Leer: Summe aus shutdown.*. Ein expliziter Wert ueberschreibt die Berechnung.
+terminationGracePeriodSeconds:
+
+# NEU: Obergrenze fuer das /tmp-emptyDir (Tomcat-Work-Dir, JVM-Attach-Socket fuer jcmd)
+tmpSizeLimit: 64Mi
+
+# PodDisruptionBudget: begrenzt, wie viele Pods bei freiwilligen Disruptions
+# (Node-Drain, Cluster-Autoscaler-Downscale, kubectl evict) gleichzeitig
+# entfernt werden duerfen. Schuetzt NICHT vor Pod-Crashes/OOM-Kills, nur vor
+# absichtlichen/geplanten Aktionen.
+# Die KEDA-Skalierung (auch scale-to-zero via keda.minReplicaCount: 0) ist davon
+# NICHT betroffen, da der ReplicaSet-Controller die Pods dabei direkt loescht
+# und nicht ueber die Eviction-API geht, die die PDB durchsetzt.
+# Achtung: Mit minAvailable: 1 blockiert die Eviction-API jede Verdraengung,
+# sobald KEDA (z.B. nach dem Hochskalieren aus 0) nur 1 Pod faehrt, und
+# kubectl drain haengt, bis erneut hochskaliert wurde. Deshalb gilt hier
+# maxUnavailable: 1: Es darf immer ein Pod gleichzeitig evicted werden, egal wie
+# viele Replicas KEDA gerade faehrt. Alternativ minAvailable setzen (dann
+# maxUnavailable entfernen, beide zusammen sind in K8s nicht erlaubt); der Wert
+# muss dann kleiner als die aktuelle Replica-Zahl sein.
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+  # NEU: Pods, die nicht Ready sind (z.B. CrashLoopBackOff), duerfen immer
+  # evicted werden. Mit dem Default (IfHealthyBudget) blockiert ein kaputter Pod
+  # jeden Node-Drain, obwohl er ohnehin keinen Traffic bedient (GA seit K8s 1.31).
+  unhealthyPodEvictionPolicy: AlwaysAllow
+
+# application.properties Inhalt fuer die ConfigMap (siehe manifests/configmap.yaml)
+config: |
+  # --- Server ---
+  server.http2.enabled=true
+
+  # --- Tomcat
+  # NEU: server.tomcat.threads.max=20 und server.tomcat.threads.min-spare=5 entfernt.
+  # Mit spring.threads.virtual.enabled=true (in src/main/resources/application.properties,
+  # muss wegen Spring AOT zur Build-Zeit gesetzt sein) laeuft jeder Request auf einem
+  # eigenen Virtual Thread, der Tomcat-Worker-Pool wird nicht mehr genutzt und beide
+  # Werte waeren wirkungslos. Die Nebenlaeufigkeit begrenzt jetzt max-connections.
+  # server.tomcat.max-connections=8192 (Default)
+  server.tomcat.max-connections=512
+  # Anzahl der Requests, die in die Warteschlange duerfen, bevor Verbindungen abgelehnt werden
+  server.tomcat.accept-count=100
+  # Anzahl der Processor-Objekte, die Tomcat zur Wiederverwendung vorhaelt (Default: 200)
+  server.tomcat.processor-cache=200
+
+  # --- Timeouts: kurz halten, damit offene Keep-Alive-Verbindungen den graceful shutdown
+  # (siehe shutdown.* bzw. preStop im Deployment) nicht verzoegern
+  # server.tomcat.connection-timeout=20s (Default)
+  server.tomcat.connection-timeout=5s
+  server.tomcat.keep-alive-timeout=15s
+  # Begrenzt Requests pro Keep-Alive-Verbindung (Default: 100). Bei nur 2 Replicas
+  # sorgt ein niedrigerer Wert fuer periodische Reconnects, damit eine einzelne
+  # lang gehaltene Verbindung nicht dauerhaft denselben Pod bindet
+  server.tomcat.max-keep-alive-requests=50
+
+  # --- Hinter dem Istio-Sidecar: X-Forwarded-* Header vom Spring-Framework auswerten lassen,
+  # damit Client-IP/Schema/Host in Logs und generierten URLs korrekt ankommen
+  server.forward-headers-strategy=framework
+
+  # --- JMX-Registrierung der Tomcat-MBeans abschalten: spart etwas Startzeit/Speicher,
+  # da kein JMX-Monitoring genutzt wird (Metriken laufen ueber Actuator/Prometheus)
+  server.tomcat.mbeanregistry.enabled=false
+
+  # --- Actuator: fuer Kubernetes Liveness-/Readiness-Probes ---
+  management.endpoints.web.exposure.include=health,info,prometheus
+  # verhindert, dass interne Detail-Infos (DB-Status, Disk-Space etc.) ueber
+  # /actuator/health nach aussen sichtbar werden, falls der Endpoint doch erreichbar ist
+  management.endpoint.health.show-details=never
+  # taggt alle Prometheus-Metriken mit dem App-Namen, damit sich die Serien in
+  # Prometheus/Grafana bei mehreren Deployments sauber unterscheiden lassen
+  management.metrics.tags.application=hello-world
