@@ -8,6 +8,10 @@ genauso, die Istio-Annotations sind dann ohne Wirkung.
 Die Doku beschreibt den aktuellen Stand und begründet jede Einstellung. Wann sich was
 geändert hat, steht in [change.md](change.md).
 
+Der Service liefert unter `GET /llms.txt` eine Kurzbeschreibung für LLMs nach
+[llmstxt.org](https://llmstxt.org/) aus, die Quelle liegt in
+[service/src/main/resources/static/llms.txt](service/src/main/resources/static/llms.txt).
+
 Die Verzeichnisse haben eigene Erklärungen:
 
 | Datei | Inhalt |

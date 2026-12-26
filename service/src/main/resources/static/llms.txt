@@ -1,0 +1,46 @@
+# Java-within-kubernetes
+
+> Beispiel-Deployment eines Spring-Boot-Service (Tomcat) auf Java 25 mit Spring AOT, JDK-AOT-Cache und JVM-Tuning für wenig CPU und RAM, mit Kubernetes-Manifesten und Helm-Charts für den Betrieb hinter einem Istio-Sidecar.
+
+Der Service selbst ist ein Hello World, das einen Zähler hochzählt und das Idempotency-Key-Pattern zeigt. Der Schwerpunkt des Repos liegt auf Image-Build, JVM-Flags, Ressourcen-Limits, Probes und Graceful Shutdown in Kubernetes. Die Doku begründet jede Einstellung.
+
+Das Image entsteht aus `service/Dockerfile` (UBI 10, zwei Stages, Spring AOT und AOT-Cache). Die App läuft auf Port 8080, Actuator auf dem eigenen Port 8081. Heap- und CPU-Flags kommen über `JAVA_TOOL_OPTIONS`, Server-Properties zur Laufzeit über eine ConfigMap. Deployt wird mit den Rohmanifesten in `manifests/` oder den Helm-Charts `chart/`, `chart-hpa/` und `chart-keda/`.
+
+## API
+
+Zähler und Map liegen im Speicher des Pods. Jeder Pod zählt für sich, nach einem Neustart beginnt der Zähler wieder bei 1. Es gibt keine Anmeldung.
+
+- `GET /` (Port 8080): Startseite (HTML) mit Links auf `/hello` und `/cpu?key=demo`.
+- `GET /hello` (Port 8080): zählt einen Zähler hoch und gibt den neuen Wert als Text zurück.
+- `GET /cpu?key=<key>` (Port 8080): Pflichtparameter `key`. Derselbe `key` liefert immer denselben, beim ersten Aufruf vergebenen Zählerwert als Text.
+- `GET /llms.txt` (Port 8080): diese Datei (`text/plain`).
+- `GET /actuator/health/liveness`, `GET /actuator/health/readiness` (Port 8081): Probes für Kubernetes.
+- `GET /actuator/info` (Port 8081): Actuator-Info.
+- `GET /actuator/prometheus` (Port 8081): Metriken im Prometheus-Format.
+
+## Dokumentation
+
+- [Übersicht](https://github.com/wlanboy/Java-within-kubernetes/blob/main/readme.md): Einstieg und Verzeichnis aller Dokumente
+- [Service](https://github.com/wlanboy/Java-within-kubernetes/blob/main/service/service.md): Code, Abhängigkeiten, Dockerfile Schritt für Schritt, Layer, Build
+- [Helm-Chart](https://github.com/wlanboy/Java-within-kubernetes/blob/main/chart/chart.md): Values, Templates, Probes, Ressourcen, PDB
+- [Manifeste](https://github.com/wlanboy/Java-within-kubernetes/blob/main/manifests/manifests.md): Rohmanifeste und Deploy-Skripte
+- [Deploy](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/deploy.md): Manifeste, Helm, Image-Tag
+- [Docker-Image](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/docker-image.md): zwei Stages, Spring AOT, JDK-AOT-Cache
+- [JVM-Flags](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/jvm-flags.md): Flags in `JAVA_TOOL_OPTIONS`
+- [Resource-Limits](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/resource-limits.md): requests und limits
+- [Graceful Shutdown](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/graceful-shutdown.md): Shutdown mit Istio-Sidecar
+- [Build-Zeit-Properties](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/build-properties.md): welche Properties schon beim Build feststehen müssen
+- [Tomcat-Konfiguration](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/tomcat-konfiguration.md): Server-Properties per ConfigMap
+
+## Optional
+
+- [Ergebnis in Zahlen](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/ergebnis.md): Messwerte vorher und nachher
+- [Minimaler Tomcat](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/minimaler-tomcat.md): Tomcat ohne WebSocket und EL
+- [Garbage-Collector-Guide](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/garbage-collector.md): Wahl des GC
+- [Speicher messen](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/speicher-messen.md): NMT, cgroup, RSS
+- [Verfügbarkeit und Sicherheit](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/verfuegbarkeit-sicherheit.md): PDB, Spread, Security-Context
+- [Bewusst nicht umgesetzt](https://github.com/wlanboy/Java-within-kubernetes/blob/main/docs/nicht-umgesetzt.md): geprüfte und verworfene Vorschläge
+- [Chart mit HPA](https://github.com/wlanboy/Java-within-kubernetes/blob/main/chart-hpa/chart-hpa.md): HorizontalPodAutoscaler mit Prometheus Adapter
+- [Chart mit KEDA](https://github.com/wlanboy/Java-within-kubernetes/blob/main/chart-keda/chart-keda.md): KEDA `ScaledObject` statt HPA
+- [Tekton](https://github.com/wlanboy/Java-within-kubernetes/blob/main/tekton/readme.md): Image-Build im Cluster mit BuildKit
+- [Änderungen](https://github.com/wlanboy/Java-within-kubernetes/blob/main/change.md): Verlauf der Änderungen

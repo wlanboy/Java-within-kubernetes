@@ -17,8 +17,9 @@ Dateien in [docs/](../docs/).
 | [src/layers.xml](src/layers.xml) | Aufteilung des JARs in sechs Docker-Layer |
 | [src/main/resources/application.properties](src/main/resources/application.properties) | Properties, die schon beim Build feststehen müssen |
 | [src/main/resources/static/index.html](src/main/resources/static/index.html) | Startseite mit Links auf die Endpunkte |
-| `src/main/java/com/example/helloworld/` | Anwendung und zwei Controller |
-| `src/test/java/com/example/helloworld/` | ein `@SpringBootTest`, der den Context lädt |
+| [src/main/resources/static/llms.txt](src/main/resources/static/llms.txt) | Beschreibung des Service für LLMs nach llmstxt.org |
+| `src/main/java/com/example/helloworld/` | Anwendung und drei Controller |
+| `src/test/java/com/example/helloworld/` | ein `@SpringBootTest`, der den Context lädt, und ein `@WebMvcTest` für `/llms.txt` |
 | `mvnw`, `mvnw.cmd`, `.mvn/wrapper/` | Maven Wrapper, lädt Maven 3.9.16 |
 
 ## Anwendung
@@ -28,12 +29,14 @@ Dateien in [docs/](../docs/).
 | `HelloworldApplication` | Einstiegspunkt mit `@SpringBootApplication`, in der `pom.xml` als `start-class` eingetragen |
 | `HelloController` | `GET /hello` und `GET /cpu?key=...` |
 | `IndexController` | `GET /` leitet per `forward:` auf die statische `index.html` weiter |
+| `LlmsTxtController` | `GET /llms.txt` liefert `static/llms.txt` als `text/plain;charset=UTF-8` aus |
 
 | Endpoint | Port | Antwort |
 |---|---|---|
 | `GET /` | 8080 | Startseite mit Links auf `/hello` und `/cpu?key=demo` |
 | `GET /hello` | 8080 | zählt einen `AtomicLong` hoch und gibt den neuen Wert zurück |
 | `GET /cpu?key=...` | 8080 | Idempotency-Key-Pattern. Derselbe `key` liefert immer denselben, beim ersten Aufruf vergebenen Wert aus einer `ConcurrentHashMap`. |
+| `GET /llms.txt` | 8080 | Beschreibung des Service für LLMs ([llmstxt.org](https://llmstxt.org/)) |
 | `GET /actuator/health/liveness` | 8081 | Liveness für Kubernetes |
 | `GET /actuator/health/readiness` | 8081 | Readiness für Kubernetes |
 | `GET /actuator/info` | 8081 | Actuator-Info |
